@@ -2,11 +2,12 @@
 /// Handles PPDB, students, teachers, grades, reports, and academic operations
 
 use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
 use sqlx::{Pool, Postgres};
 use uuid::Uuid;
 
 /// Request body for student registration (PPDB)
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct RegisterAdmission {
     pub academic_year_id: i64,
     pub full_name: String,
@@ -22,7 +23,7 @@ pub struct RegisterAdmission {
 }
 
 /// Response for admission creation
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct AdmissionResponse {
     pub admission_id: i64,
     pub registration_number: String,
@@ -71,7 +72,7 @@ pub async fn create_admission(
 }
 
 /// Request body for student enrollment
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct EnrollStudent {
     pub admission_id: i64,
     pub class_room_id: i64,
@@ -79,7 +80,7 @@ pub struct EnrollStudent {
 }
 
 /// Response for student enrollment
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct EnrollmentResponse {
     pub enrollment_id: i64,
     pub nis: String,
@@ -197,7 +198,7 @@ pub async fn get_student(
 }
 
 /// Student detail response
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct StudentDetailResponse {
     pub id: i64,
     pub nis: String,
@@ -349,7 +350,7 @@ struct TermReportRow {
 }
 
 /// Term report response
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, ToSchema)]
 pub struct TermReportResponse {
     pub id: i64,
     pub average_score: Option<f64>,

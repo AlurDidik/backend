@@ -1,0 +1,499 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "AlurDidik Auth API",
+    "description": "Authentication, RBAC, verification, session management, and password services for auth_schema",
+    "version": "1.0.0"
+  },
+  "tags": [
+    {
+      "name": "Auth",
+      "description": "Identity & Access Management (IAM), RBAC, verification, session, and password endpoints"
+    }
+  ],
+  "paths": {
+    "/api/v1/auth/register": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "register_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RegisterRequest" }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "User registered and verification token issued",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/RegisterResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Registration failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/verify": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "verify_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/VerifyAccountRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Account verified",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or expired verification token",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/login": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "login_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LoginRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Login successful",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LoginResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid credentials",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "403": {
+            "description": "Account disabled, locked, or not verified",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "refresh_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/RefreshSessionRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Session refreshed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/LoginResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid or expired refresh token",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "logout_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/LogoutRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "All active sessions revoked",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Logout failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/change-password": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "change_password_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ChangePasswordRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password updated",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "401": {
+            "description": "Current password is incorrect",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/request": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "password_reset_request_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PasswordResetRequestBody" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password reset token issued",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/PasswordResetTokenResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "User not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password-reset/confirm": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "password_reset_confirm_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/PasswordResetConfirmBody" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Password reset completed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid or expired reset token",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/roles/assign": {
+      "post": {
+        "tags": ["Auth"],
+        "operationId": "assign_role_handler",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/AssignRoleRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Role assigned to user",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+              }
+            }
+          },
+          "404": {
+            "description": "Role not found",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/users/{id}/permissions": {
+      "get": {
+        "tags": ["Auth"],
+        "operationId": "get_user_permissions_handler",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "User ID",
+            "schema": { "type": "integer", "format": "int64" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "User permissions",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/UserPermissionsResponse" }
+              }
+            }
+          },
+          "400": {
+            "description": "Query failed",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "RegisterRequest": {
+        "type": "object",
+        "required": ["username", "password", "full_name"],
+        "properties": {
+          "username": { "type": "string" },
+          "email": { "type": ["string", "null"] },
+          "phone": { "type": ["string", "null"] },
+          "password": { "type": "string" },
+          "full_name": { "type": "string" },
+          "role_code": { "type": ["string", "null"] }
+        }
+      },
+      "RegisterResponse": {
+        "type": "object",
+        "required": ["user_id", "username", "is_verified", "verification_token", "role_code"],
+        "properties": {
+          "user_id": { "type": "integer", "format": "int64" },
+          "username": { "type": "string" },
+          "is_verified": { "type": "boolean" },
+          "verification_token": { "type": "string" },
+          "role_code": { "type": "string" }
+        }
+      },
+      "VerifyAccountRequest": {
+        "type": "object",
+        "required": ["token"],
+        "properties": {
+          "token": { "type": "string" },
+          "ip_address": { "type": ["string", "null"] }
+        }
+      },
+      "LoginRequest": {
+        "type": "object",
+        "required": ["identifier", "password", "ip_address"],
+        "properties": {
+          "identifier": { "type": "string" },
+          "password": { "type": "string" },
+          "ip_address": { "type": "string" }
+        }
+      },
+      "LoginResponse": {
+        "type": "object",
+        "required": ["user_id", "username", "full_name", "role_codes", "session_token"],
+        "properties": {
+          "user_id": { "type": "integer", "format": "int64" },
+          "username": { "type": "string" },
+          "full_name": { "type": "string" },
+          "email": { "type": ["string", "null"] },
+          "role_codes": { "type": "array", "items": { "type": "string" } },
+          "session_token": { "type": "string" }
+        }
+      },
+      "RefreshSessionRequest": {
+        "type": "object",
+        "required": ["refresh_token", "ip_address"],
+        "properties": {
+          "refresh_token": { "type": "string" },
+          "ip_address": { "type": "string" }
+        }
+      },
+      "LogoutRequest": {
+        "type": "object",
+        "required": ["user_id"],
+        "properties": {
+          "user_id": { "type": "integer", "format": "int64" }
+        }
+      },
+      "ChangePasswordRequest": {
+        "type": "object",
+        "required": ["user_id", "current_password", "new_password"],
+        "properties": {
+          "user_id": { "type": "integer", "format": "int64" },
+          "current_password": { "type": "string" },
+          "new_password": { "type": "string" }
+        }
+      },
+      "PasswordResetRequestBody": {
+        "type": "object",
+        "required": ["identifier", "channel", "ip_address"],
+        "properties": {
+          "identifier": { "type": "string" },
+          "channel": { "type": "string" },
+          "ip_address": { "type": "string" }
+        }
+      },
+      "PasswordResetTokenResponse": {
+        "type": "object",
+        "required": ["reset_token", "channel", "expires_at"],
+        "properties": {
+          "reset_token": { "type": "string" },
+          "channel": { "type": "string" },
+          "expires_at": { "type": "string" }
+        }
+      },
+      "PasswordResetConfirmBody": {
+        "type": "object",
+        "required": ["token", "new_password", "ip_address"],
+        "properties": {
+          "token": { "type": "string" },
+          "new_password": { "type": "string" },
+          "ip_address": { "type": "string" }
+        }
+      },
+      "AssignRoleRequest": {
+        "type": "object",
+        "required": ["user_id", "role_code"],
+        "properties": {
+          "user_id": { "type": "integer", "format": "int64" },
+          "role_code": { "type": "string" },
+          "assigned_by": { "type": ["integer", "null"], "format": "int64" }
+        }
+      },
+      "UserPermissionsResponse": {
+        "type": "object",
+        "required": ["user_id", "permissions"],
+        "properties": {
+          "user_id": { "type": "integer", "format": "int64" },
+          "permissions": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "MessageResponse": {
+        "type": "object",
+        "required": ["message"],
+        "properties": {
+          "message": { "type": "string" }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string" }
+        }
+      }
+    }
+  }
+}
