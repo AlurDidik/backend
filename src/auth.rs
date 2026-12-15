@@ -82,7 +82,7 @@ pub async fn record_audit_log(
     .bind(metadata)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to record audit log: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_record_audit_log", error = e.to_string()))?;
 
     Ok(())
 }
@@ -99,7 +99,7 @@ pub async fn get_user_roles(pool: &Pool<Postgres>, user_id: i64) -> Result<Vec<S
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| format!("Failed to fetch user roles: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_fetch_user_roles", error = e.to_string()))?;
 
     Ok(rows.into_iter().map(|r| r.code).collect())
 }
@@ -120,7 +120,7 @@ pub async fn get_user_permissions(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| format!("Failed to fetch user permissions: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_fetch_user_permissions", error = e.to_string()))?;
 
     Ok(rows.into_iter().map(|r| r.code).collect())
 }
@@ -138,8 +138,8 @@ pub async fn assign_role(
     .bind(role_code)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| format!("Role not found: {}", role_code))?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("auth.role_not_found", role_code = role_code))?;
 
     sqlx::query(
         "INSERT INTO auth_schema.user_roles (user_id, role_id, assigned_by)
@@ -151,7 +151,7 @@ pub async fn assign_role(
     .bind(assigned_by)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to assign role: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_assign_role", error = e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -173,7 +173,7 @@ pub async fn register_user(
     ip_address: Option<&str>,
 ) -> Result<RegisterResponse, String> {
     let password_hash = hash(&req.password, 10)
-        .map_err(|e| format!("Failed to hash password: {}", e))?;
+        .map_err(|e| crate::tr!("auth.failed_hash_password", error = e.to_string()))?;
 
     let user = sqlx::query_as::<_, IdUsernameRow>(
         "INSERT INTO auth_schema.users (username, email, phone, password_hash, full_name)
@@ -187,7 +187,7 @@ pub async fn register_user(
     .bind(&req.full_name)
     .fetch_one(pool)
     .await
-    .map_err(|e| format!("Failed to register user: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_register_user", error = e.to_string()))?;
 
     // Record initial password in password_histories
     sqlx::query(
@@ -198,7 +198,7 @@ pub async fn register_user(
     .bind(&password_hash)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to save initial password history: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_save_initial_password_history", error = e.to_string()))?;
 
     // Assign requested role or default to APPLICANT
     let role_code = req
@@ -230,7 +230,7 @@ pub async fn register_user(
     .bind(expires_at)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to create verification token: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_create_verification_token", error = e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -265,28 +265,28 @@ pub async fn verify_account(
     .bind(token)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| "Invalid verification token".to_string())?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("auth.invalid_verification_token"))?;
 
     if row.verified_at.is_some() {
-        return Err("Verification token already used".to_string());
+        return Err(crate::tr!("auth.verification_token_already_used"));
     }
 
     if Utc::now() > row.expires_at {
-        return Err("Verification token expired".to_string());
+        return Err(crate::tr!("auth.verification_token_expired"));
     }
 
     sqlx::query("UPDATE auth_schema.verification_tokens SET verified_at = NOW() WHERE id = $1")
         .bind(row.id)
         .execute(pool)
         .await
-        .map_err(|e| format!("Failed to mark token verified: {}", e))?;
+        .map_err(|e| crate::tr!("auth.failed_mark_token_verified", error = e.to_string()))?;
 
     sqlx::query("UPDATE auth_schema.users SET is_verified = TRUE WHERE id = $1 AND deleted_at IS NULL")
         .bind(row.user_id)
         .execute(pool)
         .await
-        .map_err(|e| format!("Failed to verify user: {}", e))?;
+        .map_err(|e| crate::tr!("auth.failed_verify_user", error = e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -318,17 +318,17 @@ pub async fn login(
     .bind(identifier)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| "User not found. Please check your credentials.".to_string())?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("auth.user_not_found_credentials"))?;
 
     if let Some(locked_until) = user.locked_until {
         if Utc::now() < locked_until {
-            return Err("Account is temporarily locked due to too many failed login attempts".to_string());
+            return Err(crate::tr!("auth.account_locked"));
         }
     }
 
     let password_valid = verify(password, &user.password_hash)
-        .map_err(|e| format!("Password verification error: {}", e))?;
+        .map_err(|e| crate::tr!("auth.password_verification_error", error = e.to_string()))?;
 
     if !password_valid {
         let next_attempts = user.failed_login_attempts + 1;
@@ -359,15 +359,15 @@ pub async fn login(
         )
         .await;
 
-        return Err("Invalid credentials".to_string());
+        return Err(crate::tr!("auth.invalid_credentials"));
     }
 
     if !user.is_active {
-        return Err("Account is disabled".to_string());
+        return Err(crate::tr!("auth.account_disabled"));
     }
 
     if !user.is_verified {
-        return Err("Account not verified".to_string());
+        return Err(crate::tr!("auth.account_not_verified"));
     }
 
     // Reset failed login counter and update last_login_at
@@ -379,7 +379,7 @@ pub async fn login(
     .bind(user.id)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to update login state: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_update_login_state", error = e.to_string()))?;
 
     let role_codes = get_user_roles(pool, user.id).await?;
 
@@ -387,7 +387,7 @@ pub async fn login(
     let session_id = Uuid::new_v4();
     let refresh_token_plain = format!("{}:{}", user.id, session_id);
     let refresh_token_hash = hash(&refresh_token_plain, 10)
-        .map_err(|e| format!("Failed to hash refresh token: {}", e))?;
+        .map_err(|e| crate::tr!("auth.failed_hash_refresh_token", error = e.to_string()))?;
     let expires_at = Utc::now() + Duration::from_secs(30 * 24 * 60 * 60);
 
     sqlx::query(
@@ -401,7 +401,7 @@ pub async fn login(
     .bind(expires_at)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to create session: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_create_session", error = e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -437,8 +437,8 @@ pub async fn refresh_session(
     .bind(refresh_token)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| "Invalid or expired refresh token".to_string())?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("auth.invalid_or_expired_refresh_token"))?;
 
     // Detect refresh token reuse: revoke all active sessions for the user
     if session.revoked_at.is_some() || session.replaced_by_session_id.is_some() {
@@ -452,11 +452,11 @@ pub async fn refresh_session(
             json!({ "session_id": session.id.to_string() }),
         )
         .await;
-        return Err("Invalid or expired refresh token".to_string());
+        return Err(crate::tr!("auth.invalid_or_expired_refresh_token"));
     }
 
     if Utc::now() > session.expires_at {
-        return Err("Session expired".to_string());
+        return Err(crate::tr!("auth.invalid_or_expired_refresh_token"));
     }
 
     let user = sqlx::query_as::<_, UserRow>(
@@ -468,10 +468,10 @@ pub async fn refresh_session(
     .bind(session.user_id)
     .fetch_one(pool)
     .await
-    .map_err(|e| format!("Failed to fetch user: {}", e))?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
 
     if !user.is_active {
-        return Err("Account is disabled".to_string());
+        return Err(crate::tr!("auth.account_disabled"));
     }
 
     let role_codes = get_user_roles(pool, user.id).await?;
@@ -480,7 +480,7 @@ pub async fn refresh_session(
     let new_session_id = Uuid::new_v4();
     let new_refresh_token_plain = format!("{}:{}", session.user_id, new_session_id);
     let new_refresh_token_hash = hash(&new_refresh_token_plain, 10)
-        .map_err(|e| format!("Failed to hash new refresh token: {}", e))?;
+        .map_err(|e| crate::tr!("auth.failed_hash_refresh_token", error = e.to_string()))?;
     let expires_at = Utc::now() + Duration::from_secs(30 * 24 * 60 * 60);
 
     sqlx::query(
@@ -494,7 +494,7 @@ pub async fn refresh_session(
     .bind(expires_at)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to create new session: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_create_session", error = e.to_string()))?;
 
     // Revoke old session and link to the replacement session
     sqlx::query(
@@ -506,7 +506,7 @@ pub async fn refresh_session(
     .bind(new_session_id)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to revoke session: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_update_session", error = e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -538,7 +538,7 @@ pub async fn logout_user(pool: &Pool<Postgres>, user_id: i64) -> Result<(), Stri
     .bind(user_id)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to logout: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_logout", error = e.to_string()))?;
 
     let _ = record_audit_log(pool, Some(user_id), "LOGOUT", None, None, json!({})).await;
 
@@ -558,14 +558,14 @@ pub async fn change_password(
     .bind(user_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Failed to fetch user: {}", e))?
-    .ok_or_else(|| "User not found".to_string())?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("auth.user_not_found"))?;
 
     let is_current_valid = verify(current_password, &user.password_hash)
-        .map_err(|e| format!("Password verification error: {}", e))?;
+        .map_err(|e| crate::tr!("auth.password_verification_error", error = e.to_string()))?;
 
     if !is_current_valid {
-        return Err("Current password is incorrect".to_string());
+        return Err(crate::tr!("auth.current_password_incorrect"));
     }
 
     if is_password_in_history(pool, user_id, new_password).await? {
@@ -584,7 +584,7 @@ pub async fn change_password(
     .bind(user_id)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to update password: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_update_password", error = e.to_string()))?;
 
     sqlx::query(
         "INSERT INTO auth_schema.password_histories (user_id, password_hash, changed_by_user_id, change_reason)
@@ -625,8 +625,8 @@ pub async fn request_password_reset(
     .bind(identifier)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| "User not found".to_string())?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("auth.user_not_found"))?;
 
     let reset_token = Uuid::new_v4().simple().to_string();
     let expires_at = Utc::now() + Duration::from_secs(60 * 60); // 1 hour
@@ -642,7 +642,7 @@ pub async fn request_password_reset(
     .bind(ip_address)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to create password reset token: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_create_password_reset_token", error = e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -676,15 +676,15 @@ pub async fn confirm_password_reset(
     .bind(token)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
     .ok_or_else(|| "Invalid password reset token".to_string())?;
 
     if row.used_at.is_some() {
-        return Err("Password reset token already used".to_string());
+        return Err(crate::tr!("auth.password_reset_token_used"));
     }
 
     if Utc::now() > row.expires_at {
-        return Err("Password reset token expired".to_string());
+        return Err(crate::tr!("auth.password_reset_token_expired"));
     }
 
     if is_password_in_history(pool, row.user_id, new_password).await? {
@@ -704,7 +704,7 @@ pub async fn confirm_password_reset(
     .bind(row.user_id)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to reset password: {}", e))?;
+    .map_err(|e| crate::tr!("auth.failed_reset_password", error = e.to_string()))?;
 
     sqlx::query("UPDATE auth_schema.password_reset_tokens SET used_at = NOW() WHERE id = $1")
         .bind(row.id)
@@ -753,7 +753,7 @@ pub async fn is_password_in_history(
     .bind(user_id)
     .fetch_all(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?;
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
 
     for row in histories {
         if verify(plain_password, &row.password_hash).unwrap_or(false) {

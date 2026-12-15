@@ -136,8 +136,8 @@ impl AppError {
             .ok()
             .and_then(|v| v.parse::<u64>().ok());
         let message = match retry_after_seconds {
-            Some(secs) => format!("Rate limit exceeded. Try again in {secs} seconds."),
-            None => "Rate limit exceeded.".to_string(),
+            Some(secs) => crate::tr!("error.rate_limit_exceeded", seconds = secs),
+            None => crate::tr!("error.rate_limit_exceeded_no_window"),
         };
         Self::RateLimit {
             message,
@@ -192,9 +192,9 @@ impl AppError {
             | AppError::Database(msg)
             | AppError::Auth(msg)
             | AppError::Password(msg)
-            | AppError::Token(msg) => msg.clone(),
-            AppError::Validation { message, .. } => message.clone(),
-            AppError::RateLimit { message, .. } => message.clone(),
+            | AppError::Token(msg) => localize_message(msg),
+            AppError::Validation { message, .. } => localize_message(message),
+            AppError::RateLimit { message, .. } => localize_message(message),
         }
     }
 
@@ -222,6 +222,28 @@ impl std::fmt::Display for AppError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.message())
     }
+}
+
+fn localize_message(msg: &str) -> String {
+    // Convention: plain i18n key => translate; otherwise treat as literal text.
+    // Also map a few built-in service messages to keys.
+    match msg {
+        "Service temporarily unavailable" => return crate::tr!("error.service_unavailable"),
+        "Rate limiter state poisoned" => return crate::tr!("error.rate_limiter_state_poisoned"),
+        _ => {}
+    }
+
+    if looks_like_i18n_key(msg) {
+        crate::i18n::t(msg)
+    } else {
+        msg.to_string()
+    }
+}
+
+fn looks_like_i18n_key(msg: &str) -> bool {
+    !msg.is_empty()
+        && msg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+        && msg.contains('.')
 }
 
 impl From<String> for AppError {
@@ -291,6 +313,15 @@ impl IntoResponse for AppError {
         };
 
         let body = self.to_error_response();
+
+        // Connect AppError -> tracing/logging pipeline (bridged through log facade).
+        crate::logging::log_app_error(
+            body.error.code.as_str(),
+            status.as_u16(),
+            body.error.message.as_str(),
+            body.error.trace_id.as_deref(),
+        );
+
         let mut response = (status, axum::Json(body)).into_response();
 
         // Propagate request ID as trace_id hint if present (middleware sets header).

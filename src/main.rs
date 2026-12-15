@@ -8,8 +8,11 @@ mod errors;
 mod academic;
 mod auth;
 mod database;
+mod i18n;
 mod logging;
 mod routes;
+
+rust_i18n::i18n!("locales", fallback = "en");
 
 use axum::Router;
 use axum::error_handling::HandleErrorLayer;
@@ -75,7 +78,7 @@ pub fn create_app(pool: Pool<Postgres>) -> Router {
                 AppError::rate_limit()
             } else {
                 tracing::error!(error = %err, "Unhandled service middleware error");
-                AppError::internal("Service temporarily unavailable")
+                AppError::internal("error.service_unavailable")
             }
         }))
         // Shed when saturated (returns Overloaded -> mapped to AppError::RateLimit/429).
@@ -95,12 +98,25 @@ pub fn create_app(pool: Pool<Postgres>) -> Router {
         .layer(rate_limit_layer)                         // Tower rate limiting (429 via AppError::RateLimit)
         .layer(from_fn(timing_middleware))               // Request latency tracking
         .layer(from_fn(logging::http_logging_middleware)) // HTTP request logging
+        .layer(from_fn(locale_middleware))               // Bind locale for rust_i18n
         .layer(from_fn(request_id_middleware))           // Request ID correlation (outermost)
+}
+
+/// Bind request locale (from Accept-Language) for localized responses.
+async fn locale_middleware(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+    let locale = crate::i18n::resolve_locale(req.headers());
+    let trace_id = req
+        .headers()
+        .get("X-Request-ID")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_string();
+    crate::i18n::scope_request_context(locale, trace_id, next.run(req)).await
 }
 
 // Generate a unique request ID for distributed tracing
 async fn request_id_middleware(
-    req: axum::extract::Request,
+    mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
     // Try to get existing request ID from header, otherwise generate new one
@@ -111,12 +127,15 @@ async fn request_id_middleware(
         .map(|s| s.to_string())
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
 
-    // Add request ID to response headers
-    let mut response = next.run(req).await;
-    response
-        .headers_mut()
-        .insert("X-Request-ID", HeaderValue::from_str(&request_id).unwrap());
-    response
+    // Propagate to request so downstream middleware/handlers/errors can use it.
+    if let Ok(value) = HeaderValue::from_str(&request_id) {
+        req.headers_mut().insert("X-Request-ID", value.clone());
+        let mut response = next.run(req).await;
+        response.headers_mut().insert("X-Request-ID", value);
+        return response;
+    }
+
+    next.run(req).await
 }
 
 /// Track request latency and log it

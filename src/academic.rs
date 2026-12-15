@@ -62,7 +62,7 @@ pub async fn create_admission(
     .bind(&data.criteria_scores)
     .fetch_one(pool)
     .await
-    .map_err(|e| format!("Failed to create admission: {}", e))?;
+    .map_err(|e| crate::tr!("academic.failed_create_admission", error = e.to_string()))?;
 
     Ok(AdmissionResponse {
         admission_id: result.id,
@@ -99,11 +99,11 @@ pub async fn enroll_student(
     .bind(data.admission_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| "Admission not found".to_string())?;
+    .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("academic.admission_not_found"))?;
 
     if admission.status != "ACCEPTED" && admission.status != "ENROLLED" {
-        return Err("Admission must be accepted first before enrollment".to_string());
+        return Err(crate::tr!("academic.admission_must_be_accepted"));
     }
 
     // Create student record linked to admission
@@ -125,7 +125,7 @@ pub async fn enroll_student(
     .bind(&nis)
     .fetch_one(pool)
     .await
-    .map_err(|e| format!("Failed to enroll student: {}", e))?;
+    .map_err(|e| crate::tr!("academic.failed_enroll_student", error = e.to_string()))?;
 
     // Create class enrollment
     let class_enrollment = sqlx::query_as::<_, IdRow>(
@@ -139,7 +139,7 @@ pub async fn enroll_student(
     .bind(data.academic_year_id)
     .fetch_one(pool)
     .await
-    .map_err(|e| format!("Failed to create class enrollment: {}", e))?;
+    .map_err(|e| crate::tr!("academic.failed_create_class_enrollment", error = e.to_string()))?;
 
     Ok(EnrollmentResponse {
         enrollment_id: class_enrollment.id,
@@ -173,8 +173,8 @@ pub async fn get_student(
     .bind(student_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| "Student not found".to_string())?;
+    .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("academic.student_not_found"))?;
 
     Ok(StudentDetailResponse {
         id: student.id,
@@ -236,7 +236,7 @@ pub async fn publish_term_report(
     .bind(report_id)
     .execute(pool)
     .await
-    .map_err(|e| format!("Failed to publish report: {}", e))?;
+    .map_err(|e| crate::tr!("academic.failed_publish_report", error = e.to_string()))?;
 
     Ok(())
 }
@@ -270,8 +270,8 @@ pub async fn get_term_report(
     .bind(academic_term_id)
     .fetch_optional(pool)
     .await
-    .map_err(|e| format!("Query error: {}", e))?
-    .ok_or_else(|| "Term report not found".to_string())?;
+    .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("academic.term_report_not_found"))?;
 
     Ok(TermReportResponse {
         id: report.id,

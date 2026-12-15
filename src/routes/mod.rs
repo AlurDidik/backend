@@ -53,7 +53,7 @@ impl ErrorResponse {
                 code: code.into(),
                 message: message.into(),
                 timestamp: Some(chrono::Utc::now().to_rfc3339()),
-                trace_id: None,
+                trace_id: crate::i18n::current_trace_id(),
                 retry_after_seconds: None,
                 details: None,
             },

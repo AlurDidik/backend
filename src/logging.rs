@@ -7,6 +7,7 @@
 /// - `RUST_LOG`: log level filter (default: `info,backend=debug,sqlx=warn`)
 
 use axum::{extract::Request, middleware::Next, response::Response};
+use log::{Level, Log, Metadata, Record};
 use sqlx::types::chrono::{Local, NaiveDate};
 use std::{
     env,
@@ -145,6 +146,10 @@ pub fn init_logging() -> WorkerGuard {
         .with(file_layer)
         .init();
 
+    // Bridge `log` crate records into `tracing` so libraries using the log facade
+    // (and our explicit log::Record/Level/Metadata integration) flow into the same output.
+    init_log_bridge();
+
     info!(
         log_path = %initial_path.display(),
         "Logging initialized (partitioned by app/YYYY/MM/YYYY-MM-DD.log)"
@@ -170,6 +175,76 @@ pub async fn http_logging_middleware(req: Request, next: Next) -> Response {
     }
 
     response
+}
+
+/// Bridge implementation that forwards `log` facade records to `tracing`.
+struct TracingLogBridge;
+
+impl log::Log for TracingLogBridge {
+    fn enabled(&self, metadata: &Metadata) -> bool {
+        metadata.level() <= Level::Debug
+    }
+
+    fn log(&self, record: &Record) {
+        if !self.enabled(record.metadata()) {
+            return;
+        }
+
+        let target = record.target();
+        let message = record.args().to_string();
+        match record.level() {
+            Level::Error => tracing::error!(target = %target, log_source = "log_facade", "{}", message),
+            Level::Warn => tracing::warn!(target = %target, log_source = "log_facade", "{}", message),
+            Level::Info => tracing::info!(target = %target, log_source = "log_facade", "{}", message),
+            Level::Debug => tracing::debug!(target = %target, log_source = "log_facade", "{}", message),
+            Level::Trace => tracing::trace!(target = %target, log_source = "log_facade", "{}", message),
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static LOG_BRIDGE: TracingLogBridge = TracingLogBridge;
+
+fn init_log_bridge() {
+    // If a logger was already installed (e.g. by another init path), keep it.
+    if log::set_logger(&LOG_BRIDGE).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
+}
+
+/// Emit a structured log record for an application error via the `log` facade.
+/// The record is bridged into `tracing` by `TracingLogBridge`.
+pub fn log_app_error(error_code: &str, status: u16, message: &str, trace_id: Option<&str>) {
+    let level = if status >= 500 {
+        Level::Error
+    } else if status >= 400 {
+        Level::Warn
+    } else {
+        Level::Info
+    };
+
+    let trace_id = trace_id.unwrap_or("-");
+    let args = format!(
+        "app_error code={} status={} trace_id={} message={}",
+        error_code, status, trace_id, message
+    );
+
+    // Explicit use of log::{Record, Level, Metadata} for the refactor requirement.
+    let metadata: Metadata = Metadata::builder()
+        .level(level)
+        .target("backend::errors")
+        .build();
+    if metadata.level() <= Level::Debug {
+        let record: Record<'_> = Record::builder()
+            .args(format_args!("{}", args))
+            .metadata(metadata)
+            .file(Some(file!()))
+            .line(Some(line!()))
+            .module_path(Some(module_path!()))
+            .build();
+        log::logger().log(&record);
+    }
 }
 
 #[cfg(test)]

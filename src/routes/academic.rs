@@ -176,7 +176,7 @@ async fn publish_term_report_handler(
             Ok((
                 StatusCode::OK,
                 Json(MessageResponse {
-                    message: "Term report publish status updated".to_string(),
+                    message: crate::tr!("academic.term_report_publish_updated"),
                 }),
             )
                 .into_response())

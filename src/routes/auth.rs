@@ -142,22 +142,22 @@ pub fn auth_swagger() -> SwaggerUi {
 fn validate_password_strength(password: &str, field_name: &str) -> Result<(), AppError> {
     let mut issues = Vec::new();
     if password.len() < 8 {
-        issues.push("must be at least 8 characters long");
+        issues.push(crate::tr!("validation.password_min_length"));
     }
     if password.len() > 128 {
-        issues.push("must be at most 128 characters long");
+        issues.push(crate::tr!("validation.password_max_length"));
     }
     let has_letter = password.chars().any(|c| c.is_ascii_alphabetic());
     let has_digit = password.chars().any(|c| c.is_ascii_digit());
     if !has_letter || !has_digit {
-        issues.push("must contain at least one letter and one digit");
+        issues.push(crate::tr!("validation.password_letter_digit"));
     }
     if issues.is_empty() {
         return Ok(());
     }
 
     Err(AppError::validation_with_details(
-        "Invalid password.",
+        crate::tr!("validation.invalid_password"),
         issues
             .into_iter()
             .map(|issue| crate::routes::ErrorDetail {
@@ -178,37 +178,37 @@ async fn password_validation_middleware(
     let (parts, body) = req.into_parts();
     let bytes = to_bytes(body, 1024 * 64)
         .await
-        .map_err(|_| AppError::bad_request("Invalid or too large request body"))?;
+        .map_err(|_| AppError::bad_request("validation.invalid_or_large_body"))?;
 
     if !bytes.is_empty() {
         let value: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| AppError::bad_request("Invalid JSON payload"))?;
+            .map_err(|_| AppError::bad_request("validation.invalid_json"))?;
 
         match path.as_str() {
             "/register" | "/login" => {
                 if let Some(password) = value.get("password").and_then(Value::as_str) {
                     validate_password_strength(password, "password")?;
                 } else {
-                    return Err(AppError::bad_request("Missing required field: password"));
+                    return Err(AppError::bad_request(crate::tr!("validation.missing_field", field = "password")));
                 }
             }
             "/change-password" => {
                 let current = value
                     .get("current_password")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| AppError::bad_request("Missing required field: current_password"))?;
+                    .ok_or_else(|| AppError::bad_request(crate::tr!("validation.missing_field", field = "current_password")))?;
                 let new_password = value
                     .get("new_password")
                     .and_then(Value::as_str)
-                    .ok_or_else(|| AppError::bad_request("Missing required field: new_password"))?;
+                    .ok_or_else(|| AppError::bad_request(crate::tr!("validation.missing_field", field = "new_password")))?;
                 validate_password_strength(current, "current_password")?;
                 validate_password_strength(new_password, "new_password")?;
                 if current == new_password {
                     return Err(AppError::validation_with_details(
-                        "Invalid password.",
+                        crate::tr!("validation.invalid_password"),
                         vec![crate::routes::ErrorDetail {
                             field: "new_password".to_string(),
-                            issue: "must be different from current_password".to_string(),
+                            issue: crate::tr!("validation.password_must_differ"),
                         }],
                     ));
                 }
@@ -217,7 +217,7 @@ async fn password_validation_middleware(
                 if let Some(new_password) = value.get("new_password").and_then(Value::as_str) {
                     validate_password_strength(new_password, "new_password")?;
                 } else {
-                    return Err(AppError::bad_request("Missing required field: new_password"));
+                    return Err(AppError::bad_request(crate::tr!("validation.missing_field", field = "new_password")));
                 }
             }
             _ => {}
@@ -269,7 +269,7 @@ async fn verify_handler(
     Ok((
         StatusCode::OK,
         Json(MessageResponse {
-            message: "Account verified successfully".to_string(),
+            message: crate::tr!("auth.account_verified_success"),
         }),
     )
         .into_response())
@@ -339,7 +339,7 @@ async fn logout_handler(
             Ok((
                 StatusCode::OK,
                 Json(MessageResponse {
-                    message: "Logged out successfully".to_string(),
+                    message: crate::tr!("auth.logged_out_success"),
                 }),
             )
                 .into_response())
@@ -378,7 +378,7 @@ async fn change_password_handler(
             Ok((
                 StatusCode::OK,
                 Json(MessageResponse {
-                    message: "Password changed successfully".to_string(),
+                    message: crate::tr!("auth.password_changed_success"),
                 }),
             )
                 .into_response())
@@ -436,7 +436,7 @@ async fn password_reset_confirm_handler(
             Ok((
                 StatusCode::OK,
                 Json(MessageResponse {
-                    message: "Password reset completed successfully".to_string(),
+                    message: crate::tr!("auth.password_reset_success"),
                 }),
             )
                 .into_response())
@@ -466,7 +466,7 @@ async fn assign_role_handler(
             Ok((
                 StatusCode::OK,
                 Json(MessageResponse {
-                    message: "Role assigned successfully".to_string(),
+                    message: crate::tr!("auth.role_assigned_success"),
                 }),
             )
                 .into_response())

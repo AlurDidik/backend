@@ -3,33 +3,36 @@
   "info": {
     "title": "AlurDidik Academic API",
     "description": "Academic operations endpoints for academic_schema",
+    "license": {
+      "name": ""
+    },
     "version": "1.0.0"
   },
-  "tags": [
-    {
-      "name": "Academic",
-      "description": "PPDB admissions, student enrollment, student profiles, and term reports"
-    }
-  ],
   "paths": {
     "/api/v1/academic/admissions": {
       "post": {
-        "tags": ["Academic"],
+        "tags": [
+          "Academic"
+        ],
         "operationId": "create_admission_handler",
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/CreateAdmissionRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/CreateAdmissionRequest"
+              }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "201": {
             "description": "Admission created",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/AdmissionResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/AdmissionResponse"
+                }
               }
             }
           },
@@ -37,7 +40,29 @@
             "description": "Invalid admission payload",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
               }
             }
           }
@@ -46,22 +71,28 @@
     },
     "/api/v1/academic/enrollments": {
       "post": {
-        "tags": ["Academic"],
+        "tags": [
+          "Academic"
+        ],
         "operationId": "enroll_student_handler",
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/EnrollStudent" }
+              "schema": {
+                "$ref": "#/components/schemas/EnrollStudent"
+              }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "201": {
             "description": "Student enrolled",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/EnrollmentResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/EnrollmentResponse"
+                }
               }
             }
           },
@@ -69,7 +100,9 @@
             "description": "Admission not accepted or invalid payload",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           },
@@ -77,40 +110,29 @@
             "description": "Admission not found",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/academic/students/{id}": {
-      "get": {
-        "tags": ["Academic"],
-        "operationId": "get_student_handler",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "required": true,
-            "description": "Student ID",
-            "schema": { "type": "integer", "format": "int64" }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Student details",
-            "content": {
-              "application/json": {
-                "schema": { "$ref": "#/components/schemas/StudentDetailResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
               }
             }
           },
-          "404": {
-            "description": "Student not found",
+          "429": {
+            "description": "Rate limit exceeded",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
               }
             }
           }
@@ -119,31 +141,40 @@
     },
     "/api/v1/academic/reports/{report_id}/publish": {
       "put": {
-        "tags": ["Academic"],
+        "tags": [
+          "Academic"
+        ],
         "operationId": "publish_term_report_handler",
         "parameters": [
           {
             "name": "report_id",
             "in": "path",
-            "required": true,
             "description": "Term report ID",
-            "schema": { "type": "integer", "format": "int64" }
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "requestBody": {
-          "required": true,
           "content": {
             "application/json": {
-              "schema": { "$ref": "#/components/schemas/PublishReportRequest" }
+              "schema": {
+                "$ref": "#/components/schemas/PublishReportRequest"
+              }
             }
-          }
+          },
+          "required": true
         },
         "responses": {
           "200": {
             "description": "Term report publish status updated",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/MessageResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/MessageResponse"
+                }
               }
             }
           },
@@ -151,7 +182,91 @@
             "description": "Failed to update report",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/academic/students/{id}": {
+      "get": {
+        "tags": [
+          "Academic"
+        ],
+        "operationId": "get_student_handler",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "description": "Student ID",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Student details",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StudentDetailResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Student not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
               }
             }
           }
@@ -160,22 +275,30 @@
     },
     "/api/v1/academic/students/{student_id}/reports/{academic_term_id}": {
       "get": {
-        "tags": ["Academic"],
+        "tags": [
+          "Academic"
+        ],
         "operationId": "get_term_report_handler",
         "parameters": [
           {
             "name": "student_id",
             "in": "path",
-            "required": true,
             "description": "Student ID",
-            "schema": { "type": "integer", "format": "int64" }
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           },
           {
             "name": "academic_term_id",
             "in": "path",
-            "required": true,
             "description": "Academic Term ID",
-            "schema": { "type": "integer", "format": "int64" }
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
           }
         ],
         "responses": {
@@ -183,7 +306,9 @@
             "description": "Student term report",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/TermReportResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/TermReportResponse"
+                }
               }
             }
           },
@@ -191,7 +316,29 @@
             "description": "Term report not found",
             "content": {
               "application/json": {
-                "schema": { "$ref": "#/components/schemas/ErrorResponse" }
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppError"
+                }
               }
             }
           }
@@ -201,16 +348,287 @@
   },
   "components": {
     "schemas": {
+      "AdmissionResponse": {
+        "type": "object",
+        "description": "Response for admission creation",
+        "required": [
+          "admission_id",
+          "registration_number",
+          "status"
+        ],
+        "properties": {
+          "admission_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "registration_number": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        }
+      },
+      "AppError": {
+        "type": "object",
+        "description": "OpenAPI schema representation for API errors.\nRegistered in OpenAPI components as `AppError` for documentation generation.",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/AppErrorBodySchema"
+          }
+        },
+        "example": {
+          "error": {
+            "code": "resource_not_found",
+            "message": "No order found with ID 'ord_99481'.",
+            "timestamp": "2026-12-16T00:29:00Z"
+          }
+        }
+      },
+      "AppErrorBodySchema": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable error code.",
+            "example": "resource_not_found"
+          },
+          "details": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetailSchema"
+            },
+            "description": "Validation details."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable message.",
+            "example": "No order found with ID 'ord_99481'."
+          },
+          "retry_after_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Retry hint in seconds (rate limits).",
+            "example": 42,
+            "minimum": 0
+          },
+          "timestamp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO-8601 UTC timestamp.",
+            "example": "2026-12-16T00:29:00Z"
+          },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trace/correlation ID for server-side debugging.",
+            "example": "err_7721c9d0"
+          }
+        }
+      },
       "CreateAdmissionRequest": {
         "type": "object",
-        "required": ["applicant_user_id", "admission"],
+        "required": [
+          "applicant_user_id",
+          "admission"
+        ],
         "properties": {
-          "applicant_user_id": { "type": "integer", "format": "int64" },
-          "admission": { "$ref": "#/components/schemas/RegisterAdmission" }
+          "admission": {
+            "$ref": "#/components/schemas/RegisterAdmission"
+          },
+          "applicant_user_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EnrollStudent": {
+        "type": "object",
+        "description": "Request body for student enrollment",
+        "required": [
+          "admission_id",
+          "class_room_id",
+          "academic_year_id"
+        ],
+        "properties": {
+          "academic_year_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "admission_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "class_room_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "EnrollmentResponse": {
+        "type": "object",
+        "description": "Response for student enrollment",
+        "required": [
+          "enrollment_id",
+          "nis",
+          "student_id"
+        ],
+        "properties": {
+          "enrollment_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nis": {
+            "type": "string"
+          },
+          "student_id": {
+            "type": "integer",
+            "format": "int64"
+          }
+        }
+      },
+      "ErrorBody": {
+        "type": "object",
+        "required": [
+          "code",
+          "message"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "Stable machine-readable error code."
+          },
+          "details": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "$ref": "#/components/schemas/ErrorDetail"
+            },
+            "description": "Field-level validation details."
+          },
+          "message": {
+            "type": "string",
+            "description": "Human-readable error message."
+          },
+          "retry_after_seconds": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64",
+            "description": "Seconds until the client may retry (rate limiting).",
+            "minimum": 0
+          },
+          "timestamp": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO-8601 UTC timestamp."
+          },
+          "trace_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Trace/correlation ID for server-side debugging."
+          }
+        }
+      },
+      "ErrorDetail": {
+        "type": "object",
+        "required": [
+          "field",
+          "issue"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "description": "Field/path related to the error."
+          },
+          "issue": {
+            "type": "string",
+            "description": "Human-readable issue description."
+          }
+        }
+      },
+      "ErrorDetailSchema": {
+        "type": "object",
+        "required": [
+          "field",
+          "issue"
+        ],
+        "properties": {
+          "field": {
+            "type": "string",
+            "example": "email"
+          },
+          "issue": {
+            "type": "string",
+            "example": "Invalid email format"
+          }
+        }
+      },
+      "ErrorResponse": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "$ref": "#/components/schemas/ErrorBody"
+          }
+        }
+      },
+      "MessageResponse": {
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        }
+      },
+      "PublishReportRequest": {
+        "type": "object",
+        "required": [
+          "published",
+          "decided_by_teacher_id"
+        ],
+        "properties": {
+          "decided_by_teacher_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "published": {
+            "type": "boolean"
+          }
         }
       },
       "RegisterAdmission": {
         "type": "object",
+        "description": "Request body for student registration (PPDB)",
         "required": [
           "academic_year_id",
           "full_name",
@@ -224,51 +642,46 @@
           "criteria_scores"
         ],
         "properties": {
-          "academic_year_id": { "type": "integer", "format": "int64" },
-          "full_name": { "type": "string" },
-          "gender": { "type": "string", "description": "'L' or 'P'" },
-          "birth_place": { "type": "string" },
-          "birth_date": { "type": "string", "description": "YYYY-MM-DD" },
-          "religion": { "type": "string" },
-          "previous_school": { "type": "string" },
-          "admission_track": {
-            "type": "string",
-            "description": "ZONASI, PRESTASI, AFIRMASI, PERPINDAHAN, REGULER"
+          "academic_year_id": {
+            "type": "integer",
+            "format": "int64"
           },
-          "is_twin": { "type": "boolean" },
-          "sibling_group_id": { "type": ["string", "null"] },
-          "criteria_scores": {}
-        }
-      },
-      "AdmissionResponse": {
-        "type": "object",
-        "required": ["admission_id", "registration_number", "status"],
-        "properties": {
-          "admission_id": { "type": "integer", "format": "int64" },
-          "registration_number": { "type": "string" },
-          "status": { "type": "string" }
-        }
-      },
-      "EnrollStudent": {
-        "type": "object",
-        "required": ["admission_id", "class_room_id", "academic_year_id"],
-        "properties": {
-          "admission_id": { "type": "integer", "format": "int64" },
-          "class_room_id": { "type": "integer", "format": "int64" },
-          "academic_year_id": { "type": "integer", "format": "int64" }
-        }
-      },
-      "EnrollmentResponse": {
-        "type": "object",
-        "required": ["enrollment_id", "nis", "student_id"],
-        "properties": {
-          "enrollment_id": { "type": "integer", "format": "int64" },
-          "nis": { "type": "string" },
-          "student_id": { "type": "integer", "format": "int64" }
+          "admission_track": {
+            "type": "string"
+          },
+          "birth_date": {
+            "type": "string"
+          },
+          "birth_place": {
+            "type": "string"
+          },
+          "criteria_scores": {},
+          "full_name": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "string"
+          },
+          "is_twin": {
+            "type": "boolean"
+          },
+          "previous_school": {
+            "type": "string"
+          },
+          "religion": {
+            "type": "string"
+          },
+          "sibling_group_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       },
       "StudentDetailResponse": {
         "type": "object",
+        "description": "Student detail response",
         "required": [
           "id",
           "nis",
@@ -278,35 +691,96 @@
           "current_status"
         ],
         "properties": {
-          "id": { "type": "integer", "format": "int64" },
-          "nis": { "type": "string" },
-          "nisn": { "type": ["string", "null"] },
-          "full_name": { "type": "string" },
-          "gender": { "type": "string" },
-          "birth_place": { "type": ["string", "null"] },
-          "birth_date": { "type": "string" },
-          "religion": { "type": ["string", "null"] },
-          "address": { "type": ["string", "null"] },
-          "guardian_name": { "type": ["string", "null"] },
-          "guardian_phone": { "type": ["string", "null"] },
-          "current_status": { "type": "string" },
-          "graduated_at": { "type": ["string", "null"] },
-          "certificate_number": { "type": ["string", "null"] },
-          "registration_number": { "type": ["string", "null"] },
-          "entry_year": { "type": ["string", "null"] },
-          "graduation_year": { "type": ["string", "null"] }
-        }
-      },
-      "PublishReportRequest": {
-        "type": "object",
-        "required": ["published", "decided_by_teacher_id"],
-        "properties": {
-          "published": { "type": "boolean" },
-          "decided_by_teacher_id": { "type": "integer", "format": "int64" }
+          "address": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "birth_date": {
+            "type": "string"
+          },
+          "birth_place": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "certificate_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "current_status": {
+            "type": "string"
+          },
+          "entry_year": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "full_name": {
+            "type": "string"
+          },
+          "gender": {
+            "type": "string"
+          },
+          "graduated_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "graduation_year": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "guardian_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "guardian_phone": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "nis": {
+            "type": "string"
+          },
+          "nisn": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "registration_number": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "religion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
         }
       },
       "TermReportResponse": {
         "type": "object",
+        "description": "Term report response",
         "required": [
           "id",
           "attendance_sick",
@@ -318,33 +792,62 @@
           "academic_year"
         ],
         "properties": {
-          "id": { "type": "integer", "format": "int64" },
-          "average_score": { "type": ["number", "null"], "format": "double" },
-          "class_rank": { "type": ["integer", "null"], "format": "int32" },
-          "attendance_sick": { "type": "integer", "format": "int32" },
-          "attendance_permit": { "type": "integer", "format": "int32" },
-          "attendance_absent": { "type": "integer", "format": "int32" },
-          "homeroom_notes": { "type": ["string", "null"] },
-          "final_decision": { "type": "string" },
-          "is_published": { "type": "boolean" },
-          "term_name": { "type": "string" },
-          "academic_year": { "type": "string" }
-        }
-      },
-      "MessageResponse": {
-        "type": "object",
-        "required": ["message"],
-        "properties": {
-          "message": { "type": "string" }
-        }
-      },
-      "ErrorResponse": {
-        "type": "object",
-        "required": ["error"],
-        "properties": {
-          "error": { "type": "string" }
+          "academic_year": {
+            "type": "string"
+          },
+          "attendance_absent": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "attendance_permit": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "attendance_sick": {
+            "type": "integer",
+            "format": "int32"
+          },
+          "average_score": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "format": "double"
+          },
+          "class_rank": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32"
+          },
+          "final_decision": {
+            "type": "string"
+          },
+          "homeroom_notes": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "is_published": {
+            "type": "boolean"
+          },
+          "term_name": {
+            "type": "string"
+          }
         }
       }
     }
-  }
+  },
+  "tags": [
+    {
+      "name": "Academic",
+      "description": "PPDB admissions, student enrollment, student profiles, and term reports"
+    }
+  ]
 }
