@@ -4,16 +4,27 @@
 /// - `auth_schema`: Identity & Access Management (IAM), sessions, password history, audit logs
 /// - `academic_schema`: PPDB, students, teachers, grades, reports, and academic operations
 
+mod errors;
 mod academic;
 mod auth;
 mod database;
 mod logging;
 mod routes;
 
-use axum::{middleware, Router};
+use axum::Router;
+use axum::error_handling::HandleErrorLayer;
+use axum::http::HeaderValue;
+use axum::middleware::from_fn;
 use dotenv::dotenv;
 use sqlx::{Pool, Postgres};
 use std::env;
+use std::time::Duration;
+use tower::buffer::BufferLayer;
+use tower::limit::RateLimitLayer;
+use tower::load_shed::LoadShedLayer;
+use tower::{BoxError, ServiceBuilder};
+
+use crate::errors::AppError;
 
 /// Re-export services for use by API routes
 pub use academic::{
@@ -26,13 +37,113 @@ pub use auth::{
 };
 
 /// Build the application router with separated Auth & Academic API routes and Swagger UIs.
+///
+/// Layers (outermost -> innermost on request):
+/// 1. Request ID tracking
+/// 2. HTTP logging
+/// 3. Request timing
+/// 4. Tower rate limiting (RateLimitLayer + LoadShed + Buffer) -> maps to AppError::RateLimit (429)
+/// 5. Route definitions
 pub fn create_app(pool: Pool<Postgres>) -> Router {
-    Router::new()
+    let router = Router::new()
         .nest("/api/v1/auth", routes::auth::auth_router(pool.clone()))
         .nest("/api/v1/academic", routes::academic::academic_router(pool))
         .merge(routes::auth::auth_swagger())
-        .merge(routes::academic::academic_swagger())
-        .layer(middleware::from_fn(logging::http_logging_middleware))
+        .merge(routes::academic::academic_swagger());
+
+    // Global rate limit using Tower's RateLimit middleware.
+    // RateLimitLayer pends when exhausted; LoadShed turns that into an Overloaded error,
+    // and HandleErrorLayer maps it to AppError::RateLimit (HTTP 429).
+    let max_requests = env::var("RATE_LIMIT_MAX_REQUESTS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(20);
+    let refill_secs = env::var("RATE_LIMIT_REFILL_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60);
+    tracing::info!(
+        max_requests,
+        refill_secs,
+        "Rate limiting enabled (tower::limit::RateLimitLayer -> AppError::RateLimit/429)"
+    );
+
+    let rate_limit_layer = ServiceBuilder::new()
+        .layer(HandleErrorLayer::new(|err: BoxError| async move {
+            if err.is::<tower::load_shed::error::Overloaded>() {
+                tracing::warn!(error = %err, "Request rejected by rate limiter");
+                AppError::rate_limit()
+            } else {
+                tracing::error!(error = %err, "Unhandled service middleware error");
+                AppError::internal("Service temporarily unavailable")
+            }
+        }))
+        // Shed when saturated (returns Overloaded -> mapped to AppError::RateLimit/429).
+        .layer(LoadShedLayer::new())
+        // Small buffer: allows one in-flight wait slot; extra requests get shed (429)
+        // instead of being queued indefinitely.
+        .layer(BufferLayer::new(1))
+        // Tower rate-limit middleware (required): paces requests to max_requests per window.
+        .layer(RateLimitLayer::new(
+            max_requests,
+            Duration::from_secs(refill_secs),
+        ));
+
+    // Last `.layer()` is outermost on request.
+    // Flow: request_id -> logging -> timing -> rate_limit -> handler
+    router
+        .layer(rate_limit_layer)                         // Tower rate limiting (429 via AppError::RateLimit)
+        .layer(from_fn(timing_middleware))               // Request latency tracking
+        .layer(from_fn(logging::http_logging_middleware)) // HTTP request logging
+        .layer(from_fn(request_id_middleware))           // Request ID correlation (outermost)
+}
+
+// Generate a unique request ID for distributed tracing
+async fn request_id_middleware(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    // Try to get existing request ID from header, otherwise generate new one
+    let request_id = req
+        .headers()
+        .get("X-Request-ID")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.to_string())
+        .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+
+    // Add request ID to response headers
+    let mut response = next.run(req).await;
+    response
+        .headers_mut()
+        .insert("X-Request-ID", HeaderValue::from_str(&request_id).unwrap());
+    response
+}
+
+/// Track request latency and log it
+async fn timing_middleware(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let start = std::time::Instant::now();
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
+
+    let response = next.run(req).await;
+    let latency_ms = start.elapsed().as_millis();
+    let status = response.status();
+
+    // Log timing for slow requests (> 1s) and all errors
+    if latency_ms > 1000 || !status.is_success() {
+        tracing::info!(
+            %method,
+            %path,
+            %latency_ms,
+            %status,
+            "Request completed"
+        );
+    }
+
+    response
 }
 
 #[tokio::main]

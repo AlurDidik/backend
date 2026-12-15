@@ -8,8 +8,8 @@ Rust backend service for **AlurDidik**, built with `tokio`, `sqlx` (PostgreSQL),
 backend/
 ├── Cargo.toml
 ├── migrations/
-│   ├── 20240101_001_create_auth_schema.sql
-│   └── 20240101_002_create_academic_schema.sql
+│   ├── 20240101001_create_auth_schema.sql
+│   └── 20240101002_create_academic_schema.sql
 └── src/
     ├── main.rs       # Entry point, env/tracing setup, pool initialization, service re-exports
     ├── database.rs   # PostgreSQL pool initialization and idempotent schema migrations
@@ -93,6 +93,41 @@ APP_NAME=alurdidik
 # LOG_PATH=/var/log/alurdidik
 RUST_LOG=info,backend=debug,sqlx=warn
 ```
+
+### Database Migrations (Without Docker)
+
+#### 1. First-Time Setup
+1. Ensure PostgreSQL is running locally and create the database (and role if needed):
+   ```bash
+   # Create role 'postgres' if it does not exist yet (e.g. Homebrew PostgreSQL on macOS)
+   psql postgres -c "CREATE ROLE postgres WITH SUPERUSER LOGIN PASSWORD 'password';"
+
+   # Create the database
+   createdb -U postgres alurdidik
+   ```
+   *(Alternatively, use your existing macOS/local PostgreSQL role in `DATABASE_URL` inside `.env`.)*
+
+2. Apply the initial schemas (`auth_schema` and `academic_schema`) using **one** of these methods:
+   - **Automatic on startup (built-in)**:
+     ```bash
+     cargo run
+     ```
+     `database::init_pool` calls `database::run_schema_migrations` on startup, creating both schemas, tables, indexes, triggers, and seed roles idempotently.
+   - **Manual via `psql`**:
+     ```bash
+     psql "$DATABASE_URL" -f migrations/20240101001_create_auth_schema.sql
+     psql "$DATABASE_URL" -f migrations/20240101002_create_academic_schema.sql
+     ```
+   - **Using `sqlx-cli`** (optional):
+     ```bash
+     cargo install sqlx-cli --no-default-features --features postgres
+     sqlx migrate run
+     ```
+     *(Note: `sqlx-cli` uses the integer before the first `_` as the migration version, so keep filenames formatted as `<YYYYMMDDNNN>_<description>.sql` without an extra `_` inside the version.)*
+
+#### 2. Updating Migrations
+- **Adding new tables/indexes**: `database::run_schema_migrations` in `src/database.rs` uses `CREATE TABLE IF NOT EXISTS` and `CREATE INDEX IF NOT EXISTS`, so restarting `cargo run` applies new tables/indexes safely.
+- **Altering existing tables/columns**: `CREATE TABLE IF NOT EXISTS` does not modify existing tables. Create a new sequential SQL file in `migrations/` (e.g. `migrations/20240102_003_add_column.sql`) with `ALTER TABLE ... ADD COLUMN IF NOT EXISTS ...`, apply it with `psql "$DATABASE_URL" -f migrations/<file>.sql` (or `sqlx migrate run`), and keep `src/database.rs` in sync.
 
 ### Build & Test
 

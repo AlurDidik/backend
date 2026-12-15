@@ -1,11 +1,14 @@
 use axum::{
+    body::{to_bytes, Body},
     extract::{Path, State},
-    http::StatusCode,
-    response::IntoResponse,
+    http::{Request, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{Pool, Postgres};
 use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
@@ -15,7 +18,8 @@ use crate::auth::{
     refresh_session, register_user, request_password_reset, verify_account, LoginRequest,
     LoginResponse, PasswordResetTokenResponse, RegisterRequest, RegisterResponse,
 };
-use crate::routes::{internal_or_bad_request, ErrorResponse, MessageResponse};
+use crate::errors::{AppError, AppErrorSchema};
+use crate::routes::{ErrorResponse, MessageResponse};
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct VerifyAccountRequest {
@@ -98,6 +102,7 @@ pub struct UserPermissionsResponse {
         UserPermissionsResponse,
         MessageResponse,
         ErrorResponse,
+        AppErrorSchema,
     )),
     tags(
         (name = "Auth", description = "Identity & Access Management (IAM), RBAC, verification, session, and password endpoints")
@@ -111,23 +116,116 @@ pub struct UserPermissionsResponse {
 pub struct AuthApiDoc;
 
 pub fn auth_router(pool: Pool<Postgres>) -> Router {
-    Router::new()
+    let password_validated = Router::new()
         .route("/register", post(register_handler))
-        .route("/verify", post(verify_handler))
         .route("/login", post(login_handler))
+        .route("/change-password", post(change_password_handler))
+        .route("/password-reset/confirm", post(password_reset_confirm_handler))
+        .route_layer(middleware::from_fn(password_validation_middleware));
+
+    let public = Router::new()
+        .route("/verify", post(verify_handler))
         .route("/refresh", post(refresh_handler))
         .route("/logout", post(logout_handler))
-        .route("/change-password", post(change_password_handler))
         .route("/password-reset/request", post(password_reset_request_handler))
-        .route("/password-reset/confirm", post(password_reset_confirm_handler))
         .route("/roles/assign", post(assign_role_handler))
-        .route("/users/{id}/permissions", get(get_user_permissions_handler))
-        .with_state(pool)
+        .route("/users/{id}/permissions", get(get_user_permissions_handler));
+
+    password_validated.merge(public).with_state(pool)
 }
 
 pub fn auth_swagger() -> SwaggerUi {
     SwaggerUi::new("/api/v1/auth/docs")
         .url("/api/v1/auth/openapi.json", AuthApiDoc::openapi())
+}
+
+fn validate_password_strength(password: &str, field_name: &str) -> Result<(), AppError> {
+    let mut issues = Vec::new();
+    if password.len() < 8 {
+        issues.push("must be at least 8 characters long");
+    }
+    if password.len() > 128 {
+        issues.push("must be at most 128 characters long");
+    }
+    let has_letter = password.chars().any(|c| c.is_ascii_alphabetic());
+    let has_digit = password.chars().any(|c| c.is_ascii_digit());
+    if !has_letter || !has_digit {
+        issues.push("must contain at least one letter and one digit");
+    }
+    if issues.is_empty() {
+        return Ok(());
+    }
+
+    Err(AppError::validation_with_details(
+        "Invalid password.",
+        issues
+            .into_iter()
+            .map(|issue| crate::routes::ErrorDetail {
+                field: field_name.to_string(),
+                issue: issue.to_string(),
+            })
+            .collect(),
+    ))
+}
+
+/// Validates password fields before auth handler execution for selected routes.
+/// Applied only to routes that accept password-bearing payloads.
+async fn password_validation_middleware(
+    req: Request<Body>,
+    next: Next,
+) -> Result<Response, AppError> {
+    let path = req.uri().path().to_string();
+    let (parts, body) = req.into_parts();
+    let bytes = to_bytes(body, 1024 * 64)
+        .await
+        .map_err(|_| AppError::bad_request("Invalid or too large request body"))?;
+
+    if !bytes.is_empty() {
+        let value: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| AppError::bad_request("Invalid JSON payload"))?;
+
+        match path.as_str() {
+            "/register" | "/login" => {
+                if let Some(password) = value.get("password").and_then(Value::as_str) {
+                    validate_password_strength(password, "password")?;
+                } else {
+                    return Err(AppError::bad_request("Missing required field: password"));
+                }
+            }
+            "/change-password" => {
+                let current = value
+                    .get("current_password")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AppError::bad_request("Missing required field: current_password"))?;
+                let new_password = value
+                    .get("new_password")
+                    .and_then(Value::as_str)
+                    .ok_or_else(|| AppError::bad_request("Missing required field: new_password"))?;
+                validate_password_strength(current, "current_password")?;
+                validate_password_strength(new_password, "new_password")?;
+                if current == new_password {
+                    return Err(AppError::validation_with_details(
+                        "Invalid password.",
+                        vec![crate::routes::ErrorDetail {
+                            field: "new_password".to_string(),
+                            issue: "must be different from current_password".to_string(),
+                        }],
+                    ));
+                }
+            }
+            "/password-reset/confirm" => {
+                if let Some(new_password) = value.get("new_password").and_then(Value::as_str) {
+                    validate_password_strength(new_password, "new_password")?;
+                } else {
+                    return Err(AppError::bad_request("Missing required field: new_password"));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let req = Request::from_parts(parts, Body::from(bytes));
+    Ok(next.run(req).await)
 }
 
 #[utoipa::path(
@@ -137,17 +235,18 @@ pub fn auth_swagger() -> SwaggerUi {
     request_body = RegisterRequest,
     responses(
         (status = 201, description = "User registered and verification token issued", body = RegisterResponse),
-        (status = 400, description = "Registration failed", body = ErrorResponse)
+        (status = 400, description = "Registration failed", body = ErrorResponse),
+        (status = 422, description = "Validation failed", body = AppErrorSchema),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn register_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<RegisterRequest>,
-) -> impl IntoResponse {
-    match register_user(&pool, &payload, None).await {
-        Ok(res) => (StatusCode::CREATED, Json(res)).into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
-    }
+) -> Result<impl IntoResponse, AppError> {
+    let res = register_user(&pool, &payload, None).await?;
+    Ok((StatusCode::CREATED, Json(res)).into_response())
 }
 
 #[utoipa::path(
@@ -157,23 +256,23 @@ async fn register_handler(
     request_body = VerifyAccountRequest,
     responses(
         (status = 200, description = "Account verified", body = MessageResponse),
-        (status = 400, description = "Invalid or expired verification token", body = ErrorResponse)
+        (status = 400, description = "Invalid or expired verification token", body = ErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn verify_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<VerifyAccountRequest>,
-) -> impl IntoResponse {
-    match verify_account(&pool, &payload.token, payload.ip_address.as_deref()).await {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(MessageResponse {
-                message: "Account verified successfully".to_string(),
-            }),
-        )
-            .into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
-    }
+) -> Result<impl IntoResponse, AppError> {
+    verify_account(&pool, &payload.token, payload.ip_address.as_deref()).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Account verified successfully".to_string(),
+        }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(
@@ -185,17 +284,18 @@ async fn verify_handler(
         (status = 200, description = "Login successful", body = LoginResponse),
         (status = 401, description = "Invalid credentials", body = ErrorResponse),
         (status = 403, description = "Account disabled, locked, or not verified", body = ErrorResponse),
-        (status = 404, description = "User not found", body = ErrorResponse)
+        (status = 404, description = "User not found", body = ErrorResponse),
+        (status = 422, description = "Validation failed", body = AppErrorSchema),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn login_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<LoginRequest>,
-) -> impl IntoResponse {
-    match login(&pool, &payload.identifier, &payload.password, &payload.ip_address).await {
-        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
-    }
+) -> Result<impl IntoResponse, AppError> {
+    let res = login(&pool, &payload.identifier, &payload.password, &payload.ip_address).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
 }
 
 #[utoipa::path(
@@ -205,17 +305,17 @@ async fn login_handler(
     request_body = RefreshSessionRequest,
     responses(
         (status = 200, description = "Session refreshed", body = LoginResponse),
-        (status = 401, description = "Invalid or expired refresh token", body = ErrorResponse)
+        (status = 401, description = "Invalid or expired refresh token", body = ErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn refresh_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<RefreshSessionRequest>,
-) -> impl IntoResponse {
-    match refresh_session(&pool, &payload.refresh_token, &payload.ip_address).await {
-        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
-    }
+) -> Result<impl IntoResponse, AppError> {
+    let res = refresh_session(&pool, &payload.refresh_token, &payload.ip_address).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
 }
 
 #[utoipa::path(
@@ -225,22 +325,26 @@ async fn refresh_handler(
     request_body = LogoutRequest,
     responses(
         (status = 200, description = "All active sessions revoked", body = MessageResponse),
-        (status = 400, description = "Logout failed", body = ErrorResponse)
+        (status = 400, description = "Logout failed", body = ErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn logout_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<LogoutRequest>,
-) -> impl IntoResponse {
+) -> Result<impl IntoResponse, AppError> {
     match logout_user(&pool, payload.user_id).await {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(MessageResponse {
-                message: "Logged out successfully".to_string(),
-            }),
-        )
-            .into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
+        Ok(()) => {
+            Ok((
+                StatusCode::OK,
+                Json(MessageResponse {
+                    message: "Logged out successfully".to_string(),
+                }),
+            )
+                .into_response())
+        }
+        Err(err) => Err(AppError::bad_request(err)),
     }
 }
 
@@ -252,13 +356,16 @@ async fn logout_handler(
     responses(
         (status = 200, description = "Password updated", body = MessageResponse),
         (status = 401, description = "Current password is incorrect", body = ErrorResponse),
-        (status = 404, description = "User not found", body = ErrorResponse)
+        (status = 404, description = "User not found", body = ErrorResponse),
+        (status = 422, description = "Validation failed", body = AppErrorSchema),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn change_password_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<ChangePasswordRequest>,
-) -> impl IntoResponse {
+) -> Result<impl IntoResponse, AppError> {
     match change_password(
         &pool,
         payload.user_id,
@@ -267,14 +374,16 @@ async fn change_password_handler(
     )
     .await
     {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(MessageResponse {
-                message: "Password changed successfully".to_string(),
-            }),
-        )
-            .into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
+        Ok(()) => {
+            Ok((
+                StatusCode::OK,
+                Json(MessageResponse {
+                    message: "Password changed successfully".to_string(),
+                }),
+            )
+                .into_response())
+        }
+        Err(err) => Err(AppError::bad_request(err)),
     }
 }
 
@@ -285,19 +394,17 @@ async fn change_password_handler(
     request_body = PasswordResetRequestBody,
     responses(
         (status = 200, description = "Password reset token issued", body = PasswordResetTokenResponse),
-        (status = 404, description = "User not found", body = ErrorResponse)
+        (status = 404, description = "User not found", body = ErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn password_reset_request_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<PasswordResetRequestBody>,
-) -> impl IntoResponse {
-    match request_password_reset(&pool, &payload.identifier, &payload.channel, &payload.ip_address)
-        .await
-    {
-        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
-    }
+) -> Result<impl IntoResponse, AppError> {
+    let res = request_password_reset(&pool, &payload.identifier, &payload.channel, &payload.ip_address).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
 }
 
 #[utoipa::path(
@@ -307,13 +414,16 @@ async fn password_reset_request_handler(
     request_body = PasswordResetConfirmBody,
     responses(
         (status = 200, description = "Password reset completed", body = MessageResponse),
-        (status = 400, description = "Invalid or expired reset token", body = ErrorResponse)
+        (status = 400, description = "Invalid or expired reset token", body = ErrorResponse),
+        (status = 422, description = "Validation failed", body = AppErrorSchema),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn password_reset_confirm_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<PasswordResetConfirmBody>,
-) -> impl IntoResponse {
+) -> Result<impl IntoResponse, AppError> {
     match confirm_password_reset(
         &pool,
         &payload.token,
@@ -322,14 +432,16 @@ async fn password_reset_confirm_handler(
     )
     .await
     {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(MessageResponse {
-                message: "Password reset completed successfully".to_string(),
-            }),
-        )
-            .into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
+        Ok(()) => {
+            Ok((
+                StatusCode::OK,
+                Json(MessageResponse {
+                    message: "Password reset completed successfully".to_string(),
+                }),
+            )
+                .into_response())
+        }
+        Err(err) => Err(AppError::bad_request(err)),
     }
 }
 
@@ -340,22 +452,26 @@ async fn password_reset_confirm_handler(
     request_body = AssignRoleRequest,
     responses(
         (status = 200, description = "Role assigned to user", body = MessageResponse),
-        (status = 404, description = "Role not found", body = ErrorResponse)
+        (status = 404, description = "Role not found", body = ErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn assign_role_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<AssignRoleRequest>,
-) -> impl IntoResponse {
+) -> Result<impl IntoResponse, AppError> {
     match assign_role(&pool, payload.user_id, &payload.role_code, payload.assigned_by).await {
-        Ok(()) => (
-            StatusCode::OK,
-            Json(MessageResponse {
-                message: "Role assigned successfully".to_string(),
-            }),
-        )
-            .into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
+        Ok(()) => {
+            Ok((
+                StatusCode::OK,
+                Json(MessageResponse {
+                    message: "Role assigned successfully".to_string(),
+                }),
+            )
+                .into_response())
+        }
+        Err(err) => Err(AppError::bad_request(err)),
     }
 }
 
@@ -368,22 +484,21 @@ async fn assign_role_handler(
     ),
     responses(
         (status = 200, description = "User permissions", body = UserPermissionsResponse),
-        (status = 400, description = "Query failed", body = ErrorResponse)
+        (status = 400, description = "Query failed", body = ErrorResponse),
+        (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
+        (status = 500, description = "Internal server error", body = AppErrorSchema)
     )
 )]
 async fn get_user_permissions_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
-) -> impl IntoResponse {
-    match get_user_permissions(&pool, id).await {
-        Ok(permissions) => (
-            StatusCode::OK,
-            Json(UserPermissionsResponse {
-                user_id: id,
-                permissions,
-            }),
-        )
-            .into_response(),
-        Err(err) => internal_or_bad_request(err).into_response(),
-    }
+) -> Result<impl IntoResponse, AppError> {
+    let permissions = get_user_permissions(&pool, id).await?;
+    Ok((
+        StatusCode::OK,
+        Json(UserPermissionsResponse {
+            user_id: id,
+            permissions,
+        }),
+    ).into_response())
 }
