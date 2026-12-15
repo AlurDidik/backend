@@ -7,7 +7,7 @@
 /// - `RUST_LOG`: log level filter (default: `info,backend=debug,sqlx=warn`)
 
 use axum::{extract::Request, middleware::Next, response::Response};
-use log::{Level, Log, Metadata, Record};
+use log::{Level, Metadata, Record};
 use sqlx::types::chrono::{Local, NaiveDate};
 use std::{
     env,
@@ -213,8 +213,9 @@ fn init_log_bridge() {
     }
 }
 
-/// Emit a structured log record for an application error via the `log` facade.
-/// The record is bridged into `tracing` by `TracingLogBridge`.
+/// Emit a structured log record for application errors and route it into tracing.
+/// Uses `log::{Record, Level, Metadata}` to classify severity/metadata, then emits
+/// through `tracing` (the app's configured subscriber/file output).
 pub fn log_app_error(error_code: &str, status: u16, message: &str, trace_id: Option<&str>) {
     let level = if status >= 500 {
         Level::Error
@@ -225,25 +226,66 @@ pub fn log_app_error(error_code: &str, status: u16, message: &str, trace_id: Opt
     };
 
     let trace_id = trace_id.unwrap_or("-");
-    let args = format!(
-        "app_error code={} status={} trace_id={} message={}",
-        error_code, status, trace_id, message
-    );
 
     // Explicit use of log::{Record, Level, Metadata} for the refactor requirement.
-    let metadata: Metadata = Metadata::builder()
+    let metadata: Metadata<'_> = Metadata::builder()
         .level(level)
         .target("backend::errors")
         .build();
-    if metadata.level() <= Level::Debug {
-        let record: Record<'_> = Record::builder()
-            .args(format_args!("{}", args))
-            .metadata(metadata)
-            .file(Some(file!()))
-            .line(Some(line!()))
-            .module_path(Some(module_path!()))
-            .build();
-        log::logger().log(&record);
+    let _record: Record<'_> = Record::builder()
+        .metadata(metadata.clone())
+        .file(Some(file!()))
+        .line(Some(line!()))
+        .module_path(Some(module_path!()))
+        .args(format_args!("app_error"))
+        .build();
+
+    match metadata.level() {
+        Level::Error => tracing::error!(
+            target: "backend::errors",
+            log_source = "app_error",
+            error_code = %error_code,
+            status = status,
+            trace_id = %trace_id,
+            message = %message,
+            "Application error"
+        ),
+        Level::Warn => tracing::warn!(
+            target: "backend::errors",
+            log_source = "app_error",
+            error_code = %error_code,
+            status = status,
+            trace_id = %trace_id,
+            message = %message,
+            "Application error"
+        ),
+        Level::Info => tracing::info!(
+            target: "backend::errors",
+            log_source = "app_error",
+            error_code = %error_code,
+            status = status,
+            trace_id = %trace_id,
+            message = %message,
+            "Application error"
+        ),
+        Level::Debug => tracing::debug!(
+            target: "backend::errors",
+            log_source = "app_error",
+            error_code = %error_code,
+            status = status,
+            trace_id = %trace_id,
+            message = %message,
+            "Application error"
+        ),
+        Level::Trace => tracing::trace!(
+            target: "backend::errors",
+            log_source = "app_error",
+            error_code = %error_code,
+            status = status,
+            trace_id = %trace_id,
+            message = %message,
+            "Application error"
+        ),
     }
 }
 

@@ -1,7 +1,7 @@
 use axum::{
     body::{to_bytes, Body},
     extract::{Path, State},
-    http::{Request, StatusCode},
+    http::{header, HeaderMap, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -14,9 +14,12 @@ use utoipa::{OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::auth::{
-    assign_role, change_password, confirm_password_reset, get_user_permissions, login, logout_user,
-    refresh_session, register_user, request_password_reset, verify_account, LoginRequest,
-    LoginResponse, PasswordResetTokenResponse, RegisterRequest, RegisterResponse,
+    assign_role, assign_role_menus, change_password, confirm_password_reset, get_menus_for_roles_db,
+    get_user_menus, get_user_permissions, login, logout_user, refresh_session, register_user,
+    request_password_reset, upsert_menu, verify_access_token, verify_account,
+    AssignRoleMenusRequest, JwtClaims, LoginRequest, LoginResponse, MenuItem,
+    PasswordResetTokenResponse, RegisterRequest, RegisterResponse, UpsertMenuRequest,
+    UserMenusResponse,
 };
 use crate::errors::{AppError, AppErrorSchema};
 use crate::routes::{ErrorResponse, MessageResponse};
@@ -85,6 +88,10 @@ pub struct UserPermissionsResponse {
         password_reset_confirm_handler,
         assign_role_handler,
         get_user_permissions_handler,
+        get_my_menus_handler,
+        get_user_menus_handler,
+        upsert_menu_handler,
+        assign_role_menus_handler,
     ),
     components(schemas(
         RegisterRequest,
@@ -100,6 +107,10 @@ pub struct UserPermissionsResponse {
         PasswordResetConfirmBody,
         AssignRoleRequest,
         UserPermissionsResponse,
+        MenuItem,
+        UserMenusResponse,
+        UpsertMenuRequest,
+        AssignRoleMenusRequest,
         MessageResponse,
         ErrorResponse,
         AppErrorSchema,
@@ -129,6 +140,9 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
         .route("/logout", post(logout_handler))
         .route("/password-reset/request", post(password_reset_request_handler))
         .route("/roles/assign", post(assign_role_handler))
+        .route("/menus", get(get_my_menus_handler).post(upsert_menu_handler))
+        .route("/roles/menus", post(assign_role_menus_handler))
+        .route("/users/{id}/menus", get(get_user_menus_handler))
         .route("/users/{id}/permissions", get(get_user_permissions_handler));
 
     password_validated.merge(public).with_state(pool)
@@ -501,4 +515,122 @@ async fn get_user_permissions_handler(
             permissions,
         }),
     ).into_response())
+}
+
+fn extract_bearer_claims(headers: &HeaderMap) -> Result<JwtClaims, AppError> {
+    let auth_header = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    let token = auth_header
+        .strip_prefix("Bearer ")
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| AppError::unauthorized("Missing or invalid Authorization Bearer token"))?;
+
+    verify_access_token(token).map_err(AppError::unauthorized)
+}
+
+fn require_admin(headers: &HeaderMap) -> Result<JwtClaims, AppError> {
+    let claims = extract_bearer_claims(headers)?;
+    if !claims.roles.iter().any(|r| r == "ADMIN") {
+        return Err(AppError::forbidden("Admin role is required to maintain menus"));
+    }
+    Ok(claims)
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/menus",
+    tag = "Auth",
+    responses(
+        (status = 200, description = "Accessible menus from JWT Bearer token", body = UserMenusResponse),
+        (status = 401, description = "Missing or invalid Bearer token", body = AppErrorSchema)
+    )
+)]
+async fn get_my_menus_handler(
+    State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
+) -> Result<impl IntoResponse, AppError> {
+    let claims = extract_bearer_claims(&headers)?;
+    let menus = get_menus_for_roles_db(&pool, &claims.roles).await?;
+    Ok((
+        StatusCode::OK,
+        Json(UserMenusResponse {
+            user_id: claims.sub,
+            role_codes: claims.roles,
+            menus,
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/menus",
+    tag = "Auth",
+    request_body = UpsertMenuRequest,
+    responses(
+        (status = 200, description = "Menu created or updated (Admin only)", body = MenuItem),
+        (status = 400, description = "Invalid payload", body = ErrorResponse),
+        (status = 401, description = "Missing or invalid Bearer token", body = AppErrorSchema),
+        (status = 403, description = "Admin role required", body = AppErrorSchema)
+    )
+)]
+async fn upsert_menu_handler(
+    State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
+    Json(payload): Json<UpsertMenuRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin(&headers)?;
+    let res = upsert_menu(&pool, &payload).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/roles/menus",
+    tag = "Auth",
+    request_body = AssignRoleMenusRequest,
+    responses(
+        (status = 200, description = "Menus assigned to role (Admin only)", body = MessageResponse),
+        (status = 401, description = "Missing or invalid Bearer token", body = AppErrorSchema),
+        (status = 403, description = "Admin role required", body = AppErrorSchema),
+        (status = 404, description = "Role not found", body = ErrorResponse)
+    )
+)]
+async fn assign_role_menus_handler(
+    State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
+    Json(payload): Json<AssignRoleMenusRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin(&headers)?;
+    assign_role_menus(&pool, &payload).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Role menus updated successfully".to_string(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/users/{id}/menus",
+    tag = "Auth",
+    params(
+        ("id" = i64, Path, description = "User ID")
+    ),
+    responses(
+        (status = 200, description = "Accessible menus for user", body = UserMenusResponse),
+        (status = 400, description = "Query failed", body = ErrorResponse)
+    )
+)]
+async fn get_user_menus_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = get_user_menus(&pool, id).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
 }

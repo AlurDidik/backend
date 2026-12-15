@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS auth_schema.users (
     last_login_at TIMESTAMPTZ,
     password_changed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deleted_at TIMESTAMPTZ,
+    created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL,
+    updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -41,12 +43,28 @@ CREATE TRIGGER trg_auth_users_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION auth_schema.set_updated_at();
 
+DROP TRIGGER IF EXISTS trg_auth_roles_updated_at ON auth_schema.roles;
+CREATE TRIGGER trg_auth_roles_updated_at
+    BEFORE UPDATE ON auth_schema.roles
+    FOR EACH ROW
+    EXECUTE FUNCTION auth_schema.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_auth_permissions_updated_at ON auth_schema.permissions;
+CREATE TRIGGER trg_auth_permissions_updated_at
+    BEFORE UPDATE ON auth_schema.permissions
+    FOR EACH ROW
+    EXECUTE FUNCTION auth_schema.set_updated_at();
+
 -- Table: auth_schema.roles
 CREATE TABLE IF NOT EXISTS auth_schema.roles (
     id SMALLSERIAL PRIMARY KEY,
     code VARCHAR(40) NOT NULL UNIQUE,
     name VARCHAR(80) NOT NULL,
-    description TEXT
+    description TEXT,
+    created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL,
+    updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Table: auth_schema.permissions
@@ -54,7 +72,11 @@ CREATE TABLE IF NOT EXISTS auth_schema.permissions (
     id SMALLSERIAL PRIMARY KEY,
     code VARCHAR(80) NOT NULL UNIQUE,
     name VARCHAR(120) NOT NULL,
-    description TEXT
+    description TEXT,
+    created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL,
+    updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 -- Table: auth_schema.role_permissions
@@ -133,27 +155,78 @@ CREATE TABLE IF NOT EXISTS auth_schema.auth_audit_logs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+
+-- Audit actor columns (created_by/updated_by) for existing deployments
+ALTER TABLE auth_schema.users ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL;
+ALTER TABLE auth_schema.users ADD COLUMN IF NOT EXISTS updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL;
+ALTER TABLE auth_schema.roles ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL;
+ALTER TABLE auth_schema.roles ADD COLUMN IF NOT EXISTS updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL;
+ALTER TABLE auth_schema.roles ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE auth_schema.roles ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE auth_schema.permissions ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL;
+ALTER TABLE auth_schema.permissions ADD COLUMN IF NOT EXISTS updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL;
+ALTER TABLE auth_schema.permissions ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
+ALTER TABLE auth_schema.permissions ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW();
 -- Indexes for auth_schema
 CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_users_username_lower
     ON auth_schema.users (LOWER(username)) WHERE deleted_at IS NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_users_email_lower
     ON auth_schema.users (LOWER(email)) WHERE email IS NOT NULL AND deleted_at IS NULL;
+
+-- FK/support indexes
+CREATE INDEX IF NOT EXISTS idx_auth_users_created_by
+    ON auth_schema.users(created_by) WHERE created_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_users_updated_by
+    ON auth_schema.users(updated_by) WHERE updated_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_roles_created_by
+    ON auth_schema.roles(created_by) WHERE created_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_roles_updated_by
+    ON auth_schema.roles(updated_by) WHERE updated_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_permissions_created_by
+    ON auth_schema.permissions(created_by) WHERE created_by IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_permissions_updated_by
+    ON auth_schema.permissions(updated_by) WHERE updated_by IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_auth_user_roles_role
     ON auth_schema.user_roles(role_id);
+CREATE INDEX IF NOT EXISTS idx_auth_user_roles_assigned_by
+    ON auth_schema.user_roles(assigned_by) WHERE assigned_by IS NOT NULL;
+
+-- Token/session lookup & cleanup indexes
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_verification_tokens_hash
+    ON auth_schema.verification_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_auth_verification_tokens_user_active
-    ON auth_schema.verification_tokens(user_id) WHERE verified_at IS NULL;
+    ON auth_schema.verification_tokens(user_id, expires_at) WHERE verified_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_verification_tokens_expires_at
+    ON auth_schema.verification_tokens(expires_at);
+
 CREATE INDEX IF NOT EXISTS idx_auth_password_histories_user
     ON auth_schema.password_histories(user_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auth_password_histories_changed_by
+    ON auth_schema.password_histories(changed_by_user_id) WHERE changed_by_user_id IS NOT NULL;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_reset_tokens_hash
+    ON auth_schema.password_reset_tokens(token_hash);
 CREATE INDEX IF NOT EXISTS idx_auth_reset_tokens_user_active
-    ON auth_schema.password_reset_tokens(user_id) WHERE used_at IS NULL;
+    ON auth_schema.password_reset_tokens(user_id, expires_at) WHERE used_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_auth_reset_tokens_expires_at
+    ON auth_schema.password_reset_tokens(expires_at);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sessions_refresh_token_hash
+    ON auth_schema.user_sessions(refresh_token_hash);
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_active
-    ON auth_schema.user_sessions(user_id) WHERE revoked_at IS NULL;
+    ON auth_schema.user_sessions(user_id, expires_at) WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at
     ON auth_schema.user_sessions(expires_at);
+CREATE INDEX IF NOT EXISTS idx_auth_sessions_replaced_by
+    ON auth_schema.user_sessions(replaced_by_session_id) WHERE replaced_by_session_id IS NOT NULL;
+
+-- Audit/query + retention indexes
 CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_user_created
     ON auth_schema.auth_audit_logs(user_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_event_created
     ON auth_schema.auth_audit_logs(event_type, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_created_at
+    ON auth_schema.auth_audit_logs(created_at DESC);
 
 -- Seed default roles for AlurDidik
 INSERT INTO auth_schema.roles (code, name, description) VALUES

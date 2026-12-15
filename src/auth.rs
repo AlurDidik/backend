@@ -3,6 +3,7 @@
 /// password management/reset, and audit logging.
 
 use bcrypt::{hash, verify};
+use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::types::chrono::{DateTime, Utc};
@@ -46,12 +47,78 @@ pub struct LoginRequest {
 /// Response body for successful login
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct LoginResponse {
-    pub user_id: i64,
+    pub access_token: String,
+    pub refresh_token: String,
+    pub token_type: String,
+    pub expires_in: i64,
+}
+
+/// JWT claims embedded in `access_token`
+#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct JwtClaims {
+    pub sub: i64,
     pub username: String,
     pub full_name: String,
-    pub email: Option<String>,
-    pub role_codes: Vec<String>,
-    pub session_token: String,
+    pub roles: Vec<String>,
+    pub sid: String,
+    pub iat: usize,
+    pub exp: usize,
+}
+
+fn jwt_secret() -> String {
+    std::env::var("JWT_SECRET")
+        .ok()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "alurdidik-dev-secret-change-in-production".to_string())
+}
+
+fn jwt_access_expires_secs() -> i64 {
+    std::env::var("JWT_ACCESS_EXPIRES_SECS")
+        .ok()
+        .and_then(|v| v.parse::<i64>().ok())
+        .filter(|&v| v > 0)
+        .unwrap_or(900)
+}
+
+pub fn issue_access_token(
+    user_id: i64,
+    username: &str,
+    full_name: &str,
+    role_codes: &[String],
+    session_id: Uuid,
+) -> Result<(String, i64), String> {
+    let ttl = jwt_access_expires_secs();
+    let now = Utc::now().timestamp() as usize;
+    let claims = JwtClaims {
+        sub: user_id,
+        username: username.to_string(),
+        full_name: full_name.to_string(),
+        roles: role_codes.to_vec(),
+        sid: session_id.to_string(),
+        iat: now,
+        exp: now + ttl as usize,
+    };
+
+    let token = encode(
+        &Header::default(),
+        &claims,
+        &EncodingKey::from_secret(jwt_secret().as_bytes()),
+    )
+    .map_err(|e| format!("Failed to sign JWT: {}", e))?;
+
+    Ok((token, ttl))
+}
+
+pub fn verify_access_token(token: &str) -> Result<JwtClaims, String> {
+    let mut validation = Validation::default();
+    validation.validate_exp = true;
+    decode::<JwtClaims>(
+        token,
+        &DecodingKey::from_secret(jwt_secret().as_bytes()),
+        &validation,
+    )
+    .map(|data| data.claims)
+    .map_err(|e| format!("Invalid or expired JWT: {}", e))
 }
 
 /// Response body for password reset request
@@ -413,13 +480,14 @@ pub async fn login(
     )
     .await;
 
+    let (access_token, expires_in) =
+        issue_access_token(user.id, &user.username, &user.full_name, &role_codes, session_id)?;
+
     Ok(LoginResponse {
-        user_id: user.id,
-        username: user.username,
-        full_name: user.full_name,
-        email: user.email,
-        role_codes,
-        session_token: refresh_token_hash,
+        access_token,
+        refresh_token: refresh_token_hash,
+        token_type: "Bearer".to_string(),
+        expires_in,
     })
 }
 
@@ -518,13 +586,14 @@ pub async fn refresh_session(
     )
     .await;
 
+    let (access_token, expires_in) =
+        issue_access_token(session.user_id, &user.username, &user.full_name, &role_codes, new_session_id)?;
+
     Ok(LoginResponse {
-        user_id: session.user_id,
-        username: user.username,
-        full_name: user.full_name,
-        email: user.email,
-        role_codes,
-        session_token: new_refresh_token_hash,
+        access_token,
+        refresh_token: new_refresh_token_hash,
+        token_type: "Bearer".to_string(),
+        expires_in,
     })
 }
 
@@ -762,6 +831,253 @@ pub async fn is_password_in_history(
     }
 
     Ok(false)
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema, Clone, PartialEq, Eq)]
+pub struct MenuItem {
+    pub code: String,
+    pub label: String,
+    pub path: String,
+    pub icon: String,
+    pub group: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct UserMenusResponse {
+    pub user_id: i64,
+    pub role_codes: Vec<String>,
+    pub menus: Vec<MenuItem>,
+}
+
+fn menu(code: &str, label: &str, path: &str, icon: &str, group: &str) -> MenuItem {
+    MenuItem {
+        code: code.to_string(),
+        label: label.to_string(),
+        path: path.to_string(),
+        icon: icon.to_string(),
+        group: group.to_string(),
+    }
+}
+
+/// Build deduplicated navigation menus accessible for the given role codes.
+pub fn get_menus_for_roles(role_codes: &[String]) -> Vec<MenuItem> {
+    let mut items = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    let mut push = |item: MenuItem| {
+        if seen.insert(item.code.clone()) {
+            items.push(item);
+        }
+    };
+
+    push(menu("dashboard", "Dashboard", "/dashboard", "layout-dashboard", "Umum"));
+
+    for role in role_codes {
+        match role.as_str() {
+            "ADMIN" => {
+                push(menu("admin_roles", "Kelola Role", "/admin/roles", "shield", "Administrasi"));
+                push(menu("academic_years", "Tahun Ajaran & Periode", "/akademik/tahun-ajaran", "calendar", "Akademik"));
+                push(menu("ppdb", "Penerimaan Siswa (PPDB)", "/ppdb", "user-plus", "Penerimaan"));
+                push(menu("transfers", "Siswa Pindahan (Mutasi)", "/mutasi", "arrow-left-right", "Penerimaan"));
+                push(menu("teacher_recruitment", "Rekrutmen Guru", "/rekrutmen-guru", "briefcase", "Kepegawaian"));
+                push(menu("class_rooms", "Rombongan Belajar", "/kelas", "school", "Akademik"));
+                push(menu("students", "Data Siswa", "/siswa", "users", "Akademik"));
+                push(menu("teachers", "Data Guru", "/guru", "graduation-cap", "Akademik"));
+                push(menu("reports", "Rapor & Kelulusan", "/rapor", "file-text", "Evaluasi"));
+            }
+            "OPERATOR" => {
+                push(menu("academic_years", "Tahun Ajaran & Periode", "/akademik/tahun-ajaran", "calendar", "Akademik"));
+                push(menu("ppdb", "Penerimaan Siswa (PPDB)", "/ppdb", "user-plus", "Penerimaan"));
+                push(menu("transfers", "Siswa Pindahan (Mutasi)", "/mutasi", "arrow-left-right", "Penerimaan"));
+                push(menu("teacher_recruitment", "Rekrutmen Guru", "/rekrutmen-guru", "briefcase", "Kepegawaian"));
+                push(menu("class_rooms", "Rombongan Belajar", "/kelas", "school", "Akademik"));
+                push(menu("students", "Data Siswa", "/siswa", "users", "Akademik"));
+                push(menu("teachers", "Data Guru", "/guru", "graduation-cap", "Akademik"));
+            }
+            "TEACHER" => {
+                push(menu("my_classes", "Kelas Ampuan", "/kelas-ampuan", "book-open", "Pengajaran"));
+                push(menu("grade_components", "Komponen Penilaian", "/penilaian/komponen", "sliders", "Penilaian"));
+                push(menu("student_grades", "Input Nilai Siswa", "/penilaian/nilai", "clipboard-check", "Penilaian"));
+            }
+            "HOMEROOM_TEACHER" => {
+                push(menu("homeroom_class", "Kelas Perwalian", "/wali-kelas", "users", "Perwalian"));
+                push(menu("attendance", "Rekap Absensi", "/wali-kelas/absensi", "calendar-check", "Perwalian"));
+                push(menu("reports", "Rapor & Kenaikan Kelas", "/rapor", "file-text", "Evaluasi"));
+            }
+            "STUDENT" => {
+                push(menu("my_class_info", "Kelas & Pengajar", "/siswa/kelas", "school", "Akademik"));
+                push(menu("my_grades", "Progres Nilai", "/siswa/nilai", "bar-chart", "Akademik"));
+                push(menu("my_reports", "Rapor Digital", "/siswa/rapor", "file-text", "Akademik"));
+            }
+            "GUARDIAN" => {
+                push(menu("child_progress", "Progres Belajar Anak", "/wali/progres", "bar-chart", "Pemantauan"));
+                push(menu("child_reports", "Rapor Anak", "/wali/rapor", "file-text", "Pemantauan"));
+            }
+            "APPLICANT" => {
+                push(menu("ppdb_registration", "Pendaftaran PPDB", "/ppdb/daftar", "user-plus", "PPDB"));
+                push(menu("ppdb_status", "Status Seleksi PPDB", "/ppdb/status", "check-circle", "PPDB"));
+            }
+            _ => {}
+        }
+    }
+
+    push(menu("account", "Pengaturan Akun", "/akun", "user-cog", "Umum"));
+    items
+}
+
+/// Fetch accessible menus from database (`auth_schema.menus` + `auth_schema.role_menus`).
+pub async fn get_menus_for_roles_db(
+    pool: &Pool<Postgres>,
+    role_codes: &[String],
+) -> Result<Vec<MenuItem>, String> {
+    if role_codes.is_empty() {
+        return Ok(vec![]);
+    }
+
+    let rows = sqlx::query_as::<_, MenuRow>(
+        "SELECT DISTINCT m.code, m.label, m.path, m.icon, m.menu_group AS group, m.sort_order, m.id
+         FROM auth_schema.menus m
+         JOIN auth_schema.role_menus rm ON rm.menu_id = m.id
+         JOIN auth_schema.roles r ON r.id = rm.role_id
+         WHERE r.code = ANY($1) AND m.is_active = TRUE
+         ORDER BY m.sort_order ASC, m.id ASC",
+    )
+    .bind(role_codes)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| MenuItem {
+            code: r.code,
+            label: r.label,
+            path: r.path,
+            icon: r.icon,
+            group: r.group,
+        })
+        .collect())
+}
+
+/// Fetch user roles from database and return accessible menus from `auth_schema.menus`.
+pub async fn get_user_menus(
+    pool: &Pool<Postgres>,
+    user_id: i64,
+) -> Result<UserMenusResponse, String> {
+    let role_codes = get_user_roles(pool, user_id).await?;
+    let menus = get_menus_for_roles_db(pool, &role_codes).await?;
+    Ok(UserMenusResponse {
+        user_id,
+        role_codes,
+        menus,
+    })
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct UpsertMenuRequest {
+    pub code: String,
+    pub label: String,
+    pub path: String,
+    pub icon: Option<String>,
+    pub group: Option<String>,
+    pub sort_order: Option<i16>,
+    pub is_active: Option<bool>,
+}
+
+/// Create or update a menu in `auth_schema.menus`.
+pub async fn upsert_menu(pool: &Pool<Postgres>, req: &UpsertMenuRequest) -> Result<MenuItem, String> {
+    let row = sqlx::query_as::<_, MenuRow>(
+        "INSERT INTO auth_schema.menus (code, label, path, icon, menu_group, sort_order, is_active)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (code) DO UPDATE
+         SET label = EXCLUDED.label,
+             path = EXCLUDED.path,
+             icon = EXCLUDED.icon,
+             menu_group = EXCLUDED.menu_group,
+             sort_order = EXCLUDED.sort_order,
+             is_active = EXCLUDED.is_active,
+             updated_at = NOW()
+         RETURNING code, label, path, icon, menu_group AS group, sort_order, id",
+    )
+    .bind(&req.code)
+    .bind(&req.label)
+    .bind(&req.path)
+    .bind(req.icon.as_deref().unwrap_or("circle"))
+    .bind(req.group.as_deref().unwrap_or("Umum"))
+    .bind(req.sort_order.unwrap_or(0))
+    .bind(req.is_active.unwrap_or(true))
+    .fetch_one(pool)
+    .await
+    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
+
+    Ok(MenuItem {
+        code: row.code,
+        label: row.label,
+        path: row.path,
+        icon: row.icon,
+        group: row.group,
+    })
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct AssignRoleMenusRequest {
+    pub role_code: String,
+    pub menu_codes: Vec<String>,
+}
+
+/// Replace/assign menus for a role in `auth_schema.role_menus`.
+pub async fn assign_role_menus(
+    pool: &Pool<Postgres>,
+    req: &AssignRoleMenusRequest,
+) -> Result<(), String> {
+    let role = sqlx::query_as::<_, SmallIdRow>("SELECT id FROM auth_schema.roles WHERE code = $1")
+        .bind(&req.role_code)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+        .ok_or_else(|| crate::tr!("auth.role_not_found", role_code = req.role_code))?;
+
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
+
+    sqlx::query("DELETE FROM auth_schema.role_menus WHERE role_id = $1")
+        .bind(role.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
+
+    if !req.menu_codes.is_empty() {
+        sqlx::query(
+            "INSERT INTO auth_schema.role_menus (role_id, menu_id)
+             SELECT $1, m.id FROM auth_schema.menus m WHERE m.code = ANY($2)
+             ON CONFLICT (role_id, menu_id) DO NOTHING",
+        )
+        .bind(role.id)
+        .bind(&req.menu_codes)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
+    }
+
+    tx.commit()
+        .await
+        .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
+
+    Ok(())
+}
+
+#[derive(sqlx::FromRow)]
+struct MenuRow {
+    code: String,
+    label: String,
+    path: String,
+    icon: String,
+    group: String,
+    #[allow(dead_code)]
+    sort_order: i16,
+    #[allow(dead_code)]
+    id: i16,
 }
 
 #[derive(sqlx::FromRow)]

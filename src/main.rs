@@ -6,6 +6,7 @@
 
 mod errors;
 mod academic;
+mod academic_ops;
 mod auth;
 mod database;
 mod i18n;
@@ -93,13 +94,72 @@ pub fn create_app(pool: Pool<Postgres>) -> Router {
         ));
 
     // Last `.layer()` is outermost on request.
-    // Flow: request_id -> logging -> timing -> rate_limit -> handler
+    // Flow: cors -> request_id -> locale -> logging -> timing -> rate_limit -> handler
     router
         .layer(rate_limit_layer)                         // Tower rate limiting (429 via AppError::RateLimit)
         .layer(from_fn(timing_middleware))               // Request latency tracking
         .layer(from_fn(logging::http_logging_middleware)) // HTTP request logging
         .layer(from_fn(locale_middleware))               // Bind locale for rust_i18n
-        .layer(from_fn(request_id_middleware))           // Request ID correlation (outermost)
+        .layer(from_fn(request_id_middleware))           // Request ID correlation
+        .layer(from_fn(cors_middleware))                 // CORS headers & OPTIONS preflight (outermost)
+}
+
+async fn cors_middleware(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::http::{header, Method, StatusCode};
+    use axum::response::IntoResponse;
+
+    let allowed = env::var("CORS_ALLOWED_ORIGINS")
+        .unwrap_or_else(|_| "http://localhost:3000,http://127.0.0.1:3000".to_string());
+    let req_origin = req
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+
+    let matched_origin = if allowed.trim() == "*" {
+        Some("*".to_string())
+    } else if let Some(origin) = &req_origin {
+        allowed
+            .split(',')
+            .map(str::trim)
+            .find(|o| *o == origin)
+            .map(str::to_string)
+    } else {
+        None
+    };
+
+    let mut response = if req.method() == Method::OPTIONS {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(req).await
+    };
+
+    if let Some(origin) = matched_origin {
+        let headers = response.headers_mut();
+        if let Ok(val) = HeaderValue::from_str(&origin) {
+            headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, val);
+        }
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_METHODS,
+            HeaderValue::from_static("GET, POST, PUT, PATCH, DELETE, OPTIONS"),
+        );
+        headers.insert(
+            header::ACCESS_CONTROL_ALLOW_HEADERS,
+            HeaderValue::from_static("Content-Type, Authorization, Accept-Language, X-Request-ID"),
+        );
+        if origin != "*" {
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+                HeaderValue::from_static("true"),
+            );
+        }
+        headers.insert(header::VARY, HeaderValue::from_static("Origin"));
+    }
+
+    response
 }
 
 /// Bind request locale (from Accept-Language) for localized responses.
