@@ -60,11 +60,13 @@ impl ErrorResponse {
         }
     }
 
+    #[allow(dead_code)]
     pub fn with_timestamp(mut self, timestamp: impl Into<String>) -> Self {
         self.error.timestamp = Some(timestamp.into());
         self
     }
 
+    #[allow(dead_code)]
     pub fn with_trace_id(mut self, trace_id: impl Into<String>) -> Self {
         self.error.trace_id = Some(trace_id.into());
         self
@@ -84,12 +86,14 @@ impl ErrorResponse {
 /// Convert an `AppError` into a `(StatusCode, Json(ErrorResponse))` response.
 ///
 /// Kept for manual conversions where needed.
+#[allow(dead_code)]
 pub fn error_to_response(err: AppError) -> (StatusCode, Json<ErrorResponse>) {
     let status = err.status_code();
     (status, Json(err.to_error_response()))
 }
 
 /// Legacy string-to-error mapper (kept for compatibility).
+#[allow(dead_code)]
 pub fn internal_or_bad_request(err: String) -> (StatusCode, Json<ErrorResponse>) {
     let app_err = if err.contains("not found") {
         AppError::not_found(err)

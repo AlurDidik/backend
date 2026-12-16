@@ -8,6 +8,7 @@ mod errors;
 mod academic;
 mod academic_ops;
 mod auth;
+mod auth_ops;
 mod database;
 mod i18n;
 mod logging;

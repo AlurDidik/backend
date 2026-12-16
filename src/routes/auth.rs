@@ -1,25 +1,33 @@
 use axum::{
     body::{to_bytes, Body},
-    extract::{Path, State},
+    extract::{Extension, Path, Query, State},
     http::{header, HeaderMap, Request, StatusCode},
     middleware::{self, Next},
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, patch, post},
     Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Pool, Postgres};
-use utoipa::{OpenApi, ToSchema};
+use utoipa::{IntoParams, OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
+use uuid::Uuid;
 
 use crate::auth::{
     assign_role, assign_role_menus, change_password, confirm_password_reset, get_menus_for_roles_db,
-    get_user_menus, get_user_permissions, login, logout_user, refresh_session, register_user,
+    get_user_permissions, login, logout_user, refresh_session, register_user,
     request_password_reset, upsert_menu, verify_access_token, verify_account,
     AssignRoleMenusRequest, JwtClaims, LoginRequest, LoginResponse, MenuItem,
     PasswordResetTokenResponse, RegisterRequest, RegisterResponse, UpsertMenuRequest,
     UserMenusResponse,
+};
+use crate::auth_ops::{
+    assign_role_permissions, get_me, list_audit_logs, list_permissions, list_roles,
+    list_user_sessions, list_users, resend_verification_token, revoke_user_session,
+    soft_delete_user, update_user_status, AdminUserItem, AssignRolePermissionsRequest,
+    AuditLogItem, MeResponse, PermissionItem, ResendVerificationRequest,
+    ResendVerificationResponse, RoleItem, UpdateUserStatusRequest, UserSessionItem,
 };
 use crate::errors::{AppError, AppErrorSchema};
 use crate::routes::{ErrorResponse, MessageResponse};
@@ -28,22 +36,26 @@ use crate::routes::{ErrorResponse, MessageResponse};
 pub struct VerifyAccountRequest {
     pub token: String,
     pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RefreshSessionRequest {
     pub refresh_token: String,
-    pub ip_address: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct LogoutRequest {
-    pub user_id: i64,
+    #[allow(dead_code)]
+    pub user_id: Option<i64>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct ChangePasswordRequest {
-    pub user_id: i64,
+    #[allow(dead_code)]
+    pub user_id: Option<i64>,
     pub current_password: String,
     pub new_password: String,
 }
@@ -52,14 +64,16 @@ pub struct ChangePasswordRequest {
 pub struct PasswordResetRequestBody {
     pub identifier: String,
     pub channel: String,
-    pub ip_address: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct PasswordResetConfirmBody {
     pub token: String,
     pub new_password: String,
-    pub ip_address: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -80,23 +94,35 @@ pub struct UserPermissionsResponse {
     paths(
         register_handler,
         verify_handler,
+        resend_verification_handler,
         login_handler,
         refresh_handler,
         logout_handler,
         change_password_handler,
         password_reset_request_handler,
         password_reset_confirm_handler,
+        me_handler,
+        list_sessions_handler,
+        revoke_session_handler,
         assign_role_handler,
         get_user_permissions_handler,
         get_my_menus_handler,
-        get_user_menus_handler,
         upsert_menu_handler,
         assign_role_menus_handler,
+        list_users_handler,
+        update_user_status_handler,
+        soft_delete_user_handler,
+        list_roles_handler,
+        list_permissions_handler,
+        assign_role_permissions_handler,
+        list_audit_logs_handler,
     ),
     components(schemas(
         RegisterRequest,
         RegisterResponse,
         VerifyAccountRequest,
+        ResendVerificationRequest,
+        ResendVerificationResponse,
         LoginRequest,
         LoginResponse,
         RefreshSessionRequest,
@@ -107,6 +133,14 @@ pub struct UserPermissionsResponse {
         PasswordResetConfirmBody,
         AssignRoleRequest,
         UserPermissionsResponse,
+        MeResponse,
+        UserSessionItem,
+        AdminUserItem,
+        UpdateUserStatusRequest,
+        RoleItem,
+        PermissionItem,
+        AssignRolePermissionsRequest,
+        AuditLogItem,
         MenuItem,
         UserMenusResponse,
         UpsertMenuRequest,
@@ -127,25 +161,45 @@ pub struct UserPermissionsResponse {
 pub struct AuthApiDoc;
 
 pub fn auth_router(pool: Pool<Postgres>) -> Router {
-    let password_validated = Router::new()
+    let public_password_validated = Router::new()
         .route("/register", post(register_handler))
         .route("/login", post(login_handler))
-        .route("/change-password", post(change_password_handler))
         .route("/password-reset/confirm", post(password_reset_confirm_handler))
         .route_layer(middleware::from_fn(password_validation_middleware));
 
     let public = Router::new()
         .route("/verify", post(verify_handler))
+        .route("/verify/resend", post(resend_verification_handler))
         .route("/refresh", post(refresh_handler))
+        .route("/password-reset/request", post(password_reset_request_handler));
+
+    let protected_password_validated = Router::new()
+        .route("/change-password", post(change_password_handler))
+        .route_layer(middleware::from_fn(password_validation_middleware));
+
+    let protected = Router::new()
+        .merge(protected_password_validated)
+        .route("/me", get(me_handler))
         .route("/logout", post(logout_handler))
-        .route("/password-reset/request", post(password_reset_request_handler))
-        .route("/roles/assign", post(assign_role_handler))
+        .route("/sessions", get(list_sessions_handler))
+        .route("/sessions/{id}", delete(revoke_session_handler))
         .route("/menus", get(get_my_menus_handler).post(upsert_menu_handler))
         .route("/roles/menus", post(assign_role_menus_handler))
-        .route("/users/{id}/menus", get(get_user_menus_handler))
-        .route("/users/{id}/permissions", get(get_user_permissions_handler));
+        .route("/roles/assign", post(assign_role_handler))
+        .route("/users", get(list_users_handler))
+        .route("/users/{id}", delete(soft_delete_user_handler))
+        .route("/users/{id}/status", patch(update_user_status_handler))
+        .route("/users/{id}/permissions", get(get_user_permissions_handler))
+        .route("/roles", get(list_roles_handler))
+        .route("/permissions", get(list_permissions_handler))
+        .route("/roles/{id}/permissions", post(assign_role_permissions_handler))
+        .route("/audit-logs", get(list_audit_logs_handler))
+        .route_layer(middleware::from_fn(jwt_auth_middleware));
 
-    password_validated.merge(public).with_state(pool)
+    public_password_validated
+        .merge(public)
+        .merge(protected)
+        .with_state(pool)
 }
 
 pub fn auth_swagger() -> SwaggerUi {
@@ -242,6 +296,44 @@ async fn password_validation_middleware(
     Ok(next.run(req).await)
 }
 
+fn extract_client_context(
+    headers: &HeaderMap,
+    body_ip: Option<&str>,
+    body_ua: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    let header_ip = headers
+        .get("x-forwarded-for")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.split(',').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            headers
+                .get("x-real-ip")
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        });
+
+    let ip = header_ip
+        .or_else(|| body_ip.map(str::trim).filter(|s| !s.is_empty()))
+        .map(str::to_string);
+
+    let ua = body_ua
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            headers
+                .get(header::USER_AGENT)
+                .and_then(|v| v.to_str().ok())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        })
+        .map(str::to_string);
+
+    (ip, ua)
+}
+
 #[utoipa::path(
     post,
     path = "/api/v1/auth/register",
@@ -257,9 +349,11 @@ async fn password_validation_middleware(
 )]
 async fn register_handler(
     State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
     Json(payload): Json<RegisterRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = register_user(&pool, &payload, None).await?;
+    let (ip, ua) = extract_client_context(&headers, None, None);
+    let res = register_user(&pool, &payload, ip.as_deref(), ua.as_deref()).await?;
     Ok((StatusCode::CREATED, Json(res)).into_response())
 }
 
@@ -277,9 +371,11 @@ async fn register_handler(
 )]
 async fn verify_handler(
     State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
     Json(payload): Json<VerifyAccountRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    verify_account(&pool, &payload.token, payload.ip_address.as_deref()).await?;
+    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
+    verify_account(&pool, &payload.token, ip.as_deref(), ua.as_deref()).await?;
     Ok((
         StatusCode::OK,
         Json(MessageResponse {
@@ -306,9 +402,11 @@ async fn verify_handler(
 )]
 async fn login_handler(
     State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = login(&pool, &payload.identifier, &payload.password, &payload.ip_address).await?;
+    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
+    let res = login(&pool, &payload.identifier, &payload.password, ip.as_deref(), ua.as_deref()).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
@@ -326,9 +424,11 @@ async fn login_handler(
 )]
 async fn refresh_handler(
     State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
     Json(payload): Json<RefreshSessionRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = refresh_session(&pool, &payload.refresh_token, &payload.ip_address).await?;
+    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
+    let res = refresh_session(&pool, &payload.refresh_token, ip.as_deref(), ua.as_deref()).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
@@ -346,9 +446,10 @@ async fn refresh_handler(
 )]
 async fn logout_handler(
     State(pool): State<Pool<Postgres>>,
-    Json(payload): Json<LogoutRequest>,
+    Extension(claims): Extension<JwtClaims>,
+    Json(_payload): Json<LogoutRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    match logout_user(&pool, payload.user_id).await {
+    match logout_user(&pool, claims.sub).await {
         Ok(()) => {
             Ok((
                 StatusCode::OK,
@@ -378,11 +479,12 @@ async fn logout_handler(
 )]
 async fn change_password_handler(
     State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     match change_password(
         &pool,
-        payload.user_id,
+        claims.sub,
         &payload.current_password,
         &payload.new_password,
     )
@@ -415,9 +517,18 @@ async fn change_password_handler(
 )]
 async fn password_reset_request_handler(
     State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
     Json(payload): Json<PasswordResetRequestBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = request_password_reset(&pool, &payload.identifier, &payload.channel, &payload.ip_address).await?;
+    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
+    let res = request_password_reset(
+        &pool,
+        &payload.identifier,
+        &payload.channel,
+        ip.as_deref(),
+        ua.as_deref(),
+    )
+    .await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
@@ -436,13 +547,16 @@ async fn password_reset_request_handler(
 )]
 async fn password_reset_confirm_handler(
     State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
     Json(payload): Json<PasswordResetConfirmBody>,
 ) -> Result<impl IntoResponse, AppError> {
+    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
     match confirm_password_reset(
         &pool,
         &payload.token,
         &payload.new_password,
-        &payload.ip_address,
+        ip.as_deref(),
+        ua.as_deref(),
     )
     .await
     {
@@ -473,9 +587,12 @@ async fn password_reset_confirm_handler(
 )]
 async fn assign_role_handler(
     State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
     Json(payload): Json<AssignRoleRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    match assign_role(&pool, payload.user_id, &payload.role_code, payload.assigned_by).await {
+    require_admin_claims(&claims)?;
+    let assigned_by = payload.assigned_by.or(Some(claims.sub));
+    match assign_role(&pool, payload.user_id, &payload.role_code, assigned_by).await {
         Ok(()) => {
             Ok((
                 StatusCode::OK,
@@ -531,12 +648,17 @@ fn extract_bearer_claims(headers: &HeaderMap) -> Result<JwtClaims, AppError> {
     verify_access_token(token).map_err(AppError::unauthorized)
 }
 
-fn require_admin(headers: &HeaderMap) -> Result<JwtClaims, AppError> {
-    let claims = extract_bearer_claims(headers)?;
+async fn jwt_auth_middleware(mut req: Request<Body>, next: Next) -> Result<Response, AppError> {
+    let claims = extract_bearer_claims(req.headers())?;
+    req.extensions_mut().insert(claims);
+    Ok(next.run(req).await)
+}
+
+fn require_admin_claims(claims: &JwtClaims) -> Result<(), AppError> {
     if !claims.roles.iter().any(|r| r == "ADMIN") {
-        return Err(AppError::forbidden("Admin role is required to maintain menus"));
+        return Err(AppError::forbidden("Admin role is required"));
     }
-    Ok(claims)
+    Ok(())
 }
 
 #[utoipa::path(
@@ -550,9 +672,8 @@ fn require_admin(headers: &HeaderMap) -> Result<JwtClaims, AppError> {
 )]
 async fn get_my_menus_handler(
     State(pool): State<Pool<Postgres>>,
-    headers: HeaderMap,
+    Extension(claims): Extension<JwtClaims>,
 ) -> Result<impl IntoResponse, AppError> {
-    let claims = extract_bearer_claims(&headers)?;
     let menus = get_menus_for_roles_db(&pool, &claims.roles).await?;
     Ok((
         StatusCode::OK,
@@ -579,10 +700,10 @@ async fn get_my_menus_handler(
 )]
 async fn upsert_menu_handler(
     State(pool): State<Pool<Postgres>>,
-    headers: HeaderMap,
+    Extension(claims): Extension<JwtClaims>,
     Json(payload): Json<UpsertMenuRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin(&headers)?;
+    require_admin_claims(&claims)?;
     let res = upsert_menu(&pool, &payload).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
@@ -601,10 +722,10 @@ async fn upsert_menu_handler(
 )]
 async fn assign_role_menus_handler(
     State(pool): State<Pool<Postgres>>,
-    headers: HeaderMap,
+    Extension(claims): Extension<JwtClaims>,
     Json(payload): Json<AssignRoleMenusRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin(&headers)?;
+    require_admin_claims(&claims)?;
     assign_role_menus(&pool, &payload).await?;
     Ok((
         StatusCode::OK,
@@ -615,22 +736,260 @@ async fn assign_role_menus_handler(
         .into_response())
 }
 
+#[derive(Debug, Deserialize, IntoParams)]
+struct UserListQuery {
+    search: Option<String>,
+    is_active: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+struct AuditLogQuery {
+    user_id: Option<i64>,
+    event_type: Option<String>,
+    limit: Option<i64>,
+}
+
 #[utoipa::path(
-    get,
-    path = "/api/v1/auth/users/{id}/menus",
+    post,
+    path = "/api/v1/auth/verify/resend",
     tag = "Auth",
-    params(
-        ("id" = i64, Path, description = "User ID")
-    ),
+    request_body = ResendVerificationRequest,
     responses(
-        (status = 200, description = "Accessible menus for user", body = UserMenusResponse),
-        (status = 400, description = "Query failed", body = ErrorResponse)
+        (status = 200, description = "Verification token resent", body = ResendVerificationResponse),
+        (status = 400, description = "Already verified or invalid request", body = ErrorResponse),
+        (status = 404, description = "User not found", body = ErrorResponse)
     )
 )]
-async fn get_user_menus_handler(
+async fn resend_verification_handler(
     State(pool): State<Pool<Postgres>>,
+    headers: HeaderMap,
+    Json(payload): Json<ResendVerificationRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let (ip, ua) = extract_client_context(&headers, None, None);
+    let res = resend_verification_token(&pool, &payload, ip.as_deref(), ua.as_deref()).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/me",
+    tag = "Auth",
+    responses(
+        (status = 200, description = "Current authenticated user profile", body = MeResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema)
+    )
+)]
+async fn me_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = get_me(&pool, claims.sub).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/sessions",
+    tag = "Auth",
+    responses(
+        (status = 200, description = "User sessions", body = Vec<UserSessionItem>),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema)
+    )
+)]
+async fn list_sessions_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_user_sessions(&pool, claims.sub).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/sessions/{id}",
+    tag = "Auth",
+    params(("id" = String, Path, description = "Session UUID")),
+    responses(
+        (status = 200, description = "Session revoked", body = MessageResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 404, description = "Session not found", body = ErrorResponse)
+    )
+)]
+async fn revoke_session_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<String>,
+) -> Result<impl IntoResponse, AppError> {
+    let session_id = Uuid::parse_str(&id)
+        .map_err(|_| AppError::bad_request("Invalid session UUID"))?;
+    revoke_user_session(&pool, claims.sub, session_id).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Session revoked".to_string(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/users",
+    tag = "Auth",
+    params(UserListQuery),
+    responses(
+        (status = 200, description = "List users (Admin only)", body = Vec<AdminUserItem>),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema)
+    )
+)]
+async fn list_users_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Query(q): Query<UserListQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin_claims(&claims)?;
+    let res = list_users(&pool, q.search.as_deref(), q.is_active).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/auth/users/{id}/status",
+    tag = "Auth",
+    params(("id" = i64, Path, description = "User ID")),
+    request_body = UpdateUserStatusRequest,
+    responses(
+        (status = 200, description = "User status updated (Admin only)", body = AdminUserItem),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "User not found", body = ErrorResponse)
+    )
+)]
+async fn update_user_status_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i64>,
+    Json(payload): Json<UpdateUserStatusRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin_claims(&claims)?;
+    let res = update_user_status(&pool, id, &payload, claims.sub).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/users/{id}",
+    tag = "Auth",
+    params(("id" = i64, Path, description = "User ID")),
+    responses(
+        (status = 200, description = "User soft deleted (Admin only)", body = MessageResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "User not found", body = ErrorResponse)
+    )
+)]
+async fn soft_delete_user_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = get_user_menus(&pool, id).await?;
+    require_admin_claims(&claims)?;
+    soft_delete_user(&pool, id, claims.sub).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "User deleted".to_string(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/roles",
+    tag = "Auth",
+    responses(
+        (status = 200, description = "List roles (Admin only)", body = Vec<RoleItem>),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema)
+    )
+)]
+async fn list_roles_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin_claims(&claims)?;
+    let res = list_roles(&pool).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/permissions",
+    tag = "Auth",
+    responses(
+        (status = 200, description = "List permissions (Admin only)", body = Vec<PermissionItem>),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema)
+    )
+)]
+async fn list_permissions_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin_claims(&claims)?;
+    let res = list_permissions(&pool).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/roles/{id}/permissions",
+    tag = "Auth",
+    params(("id" = i16, Path, description = "Role ID")),
+    request_body = AssignRolePermissionsRequest,
+    responses(
+        (status = 200, description = "Role permissions updated (Admin only)", body = MessageResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Role not found", body = ErrorResponse)
+    )
+)]
+async fn assign_role_permissions_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+    Json(payload): Json<AssignRolePermissionsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin_claims(&claims)?;
+    assign_role_permissions(&pool, id, &payload).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Role permissions updated".to_string(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/audit-logs",
+    tag = "Auth",
+    params(AuditLogQuery),
+    responses(
+        (status = 200, description = "List auth audit logs (Admin only)", body = Vec<AuditLogItem>),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema)
+    )
+)]
+async fn list_audit_logs_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Query(q): Query<AuditLogQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    require_admin_claims(&claims)?;
+    let res = list_audit_logs(&pool, q.user_id, q.event_type.as_deref(), q.limit).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }

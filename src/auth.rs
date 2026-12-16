@@ -41,7 +41,8 @@ pub struct RegisterResponse {
 pub struct LoginRequest {
     pub identifier: String, // username or email
     pub password: String,
-    pub ip_address: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 /// Response body for successful login
@@ -54,7 +55,7 @@ pub struct LoginResponse {
 }
 
 /// JWT claims embedded in `access_token`
-#[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct JwtClaims {
     pub sub: i64,
     pub username: String,
@@ -238,6 +239,7 @@ pub async fn register_user(
     pool: &Pool<Postgres>,
     req: &RegisterRequest,
     ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<RegisterResponse, String> {
     let password_hash = hash(&req.password, 10)
         .map_err(|e| crate::tr!("auth.failed_hash_password", error = e.to_string()))?;
@@ -304,7 +306,7 @@ pub async fn register_user(
         Some(user.id),
         "USER_REGISTERED",
         ip_address,
-        None,
+        user_agent,
         json!({ "role_code": role_code, "channel": channel }),
     )
     .await;
@@ -323,6 +325,7 @@ pub async fn verify_account(
     pool: &Pool<Postgres>,
     token: &str,
     ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<(), String> {
     let row = sqlx::query_as::<_, VerificationTokenRow>(
         "SELECT id, user_id, expires_at, verified_at
@@ -360,7 +363,7 @@ pub async fn verify_account(
         Some(row.user_id),
         "ACCOUNT_VERIFIED",
         ip_address,
-        None,
+        user_agent,
         json!({}),
     )
     .await;
@@ -373,7 +376,8 @@ pub async fn login(
     pool: &Pool<Postgres>,
     identifier: &str,
     password: &str,
-    ip_address: &str,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<LoginResponse, String> {
     let user = sqlx::query_as::<_, UserRow>(
         "SELECT id, username, email, password_hash, full_name, is_active, is_verified,
@@ -420,8 +424,8 @@ pub async fn login(
             pool,
             Some(user.id),
             "LOGIN_FAILED",
-            Some(ip_address),
-            None,
+            ip_address,
+            user_agent,
             json!({ "failed_attempts": next_attempts, "locked": lock_until.is_some() }),
         )
         .await;
@@ -457,13 +461,16 @@ pub async fn login(
         .map_err(|e| crate::tr!("auth.failed_hash_refresh_token", error = e.to_string()))?;
     let expires_at = Utc::now() + Duration::from_secs(30 * 24 * 60 * 60);
 
+    let device_info: Option<String> = user_agent.map(|ua| ua.chars().take(255).collect());
+
     sqlx::query(
-        "INSERT INTO auth_schema.user_sessions (id, user_id, refresh_token_hash, ip_address, expires_at, last_used_at)
-         VALUES ($1, $2, $3, $4::INET, $5, NOW())",
+        "INSERT INTO auth_schema.user_sessions (id, user_id, refresh_token_hash, device_info, ip_address, expires_at, last_used_at)
+         VALUES ($1, $2, $3, $4, $5::INET, $6, NOW())",
     )
     .bind(session_id)
     .bind(user.id)
     .bind(&refresh_token_hash)
+    .bind(device_info.as_deref())
     .bind(ip_address)
     .bind(expires_at)
     .execute(pool)
@@ -474,8 +481,8 @@ pub async fn login(
         pool,
         Some(user.id),
         "LOGIN_SUCCESS",
-        Some(ip_address),
-        None,
+        ip_address,
+        user_agent,
         json!({ "session_id": session_id.to_string() }),
     )
     .await;
@@ -495,7 +502,8 @@ pub async fn login(
 pub async fn refresh_session(
     pool: &Pool<Postgres>,
     refresh_token: &str,
-    ip_address: &str,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<LoginResponse, String> {
     let session = sqlx::query_as::<_, SessionRow>(
         "SELECT id, user_id, refresh_token_hash, revoked_at, expires_at, replaced_by_session_id
@@ -515,8 +523,8 @@ pub async fn refresh_session(
             pool,
             Some(session.user_id),
             "REFRESH_TOKEN_REUSE_DETECTED",
-            Some(ip_address),
-            None,
+            ip_address,
+            user_agent,
             json!({ "session_id": session.id.to_string() }),
         )
         .await;
@@ -551,13 +559,16 @@ pub async fn refresh_session(
         .map_err(|e| crate::tr!("auth.failed_hash_refresh_token", error = e.to_string()))?;
     let expires_at = Utc::now() + Duration::from_secs(30 * 24 * 60 * 60);
 
+    let device_info: Option<String> = user_agent.map(|ua| ua.chars().take(255).collect());
+
     sqlx::query(
-        "INSERT INTO auth_schema.user_sessions (id, user_id, refresh_token_hash, ip_address, expires_at, last_used_at)
-         VALUES ($1, $2, $3, $4::INET, $5, NOW())",
+        "INSERT INTO auth_schema.user_sessions (id, user_id, refresh_token_hash, device_info, ip_address, expires_at, last_used_at)
+         VALUES ($1, $2, $3, $4, $5::INET, $6, NOW())",
     )
     .bind(new_session_id)
     .bind(session.user_id)
     .bind(&new_refresh_token_hash)
+    .bind(device_info.as_deref())
     .bind(ip_address)
     .bind(expires_at)
     .execute(pool)
@@ -580,8 +591,8 @@ pub async fn refresh_session(
         pool,
         Some(session.user_id),
         "SESSION_REFRESHED",
-        Some(ip_address),
-        None,
+        ip_address,
+        user_agent,
         json!({ "old_session_id": session.id.to_string(), "new_session_id": new_session_id.to_string() }),
     )
     .await;
@@ -683,7 +694,8 @@ pub async fn request_password_reset(
     pool: &Pool<Postgres>,
     identifier: &str,
     channel: &str,
-    ip_address: &str,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<PasswordResetTokenResponse, String> {
     let user = sqlx::query_as::<_, IdUsernameRow>(
         "SELECT id, username
@@ -717,8 +729,8 @@ pub async fn request_password_reset(
         pool,
         Some(user.id),
         "PASSWORD_RESET_REQUESTED",
-        Some(ip_address),
-        None,
+        ip_address,
+        user_agent,
         json!({ "channel": channel }),
     )
     .await;
@@ -735,7 +747,8 @@ pub async fn confirm_password_reset(
     pool: &Pool<Postgres>,
     token: &str,
     new_password: &str,
-    ip_address: &str,
+    ip_address: Option<&str>,
+    user_agent: Option<&str>,
 ) -> Result<(), String> {
     let row = sqlx::query_as::<_, ResetTokenRow>(
         "SELECT id, user_id, expires_at, used_at
@@ -797,8 +810,8 @@ pub async fn confirm_password_reset(
         pool,
         Some(row.user_id),
         "PASSWORD_RESET_COMPLETED",
-        Some(ip_address),
-        None,
+        ip_address,
+        user_agent,
         json!({}),
     )
     .await;
@@ -849,81 +862,6 @@ pub struct UserMenusResponse {
     pub menus: Vec<MenuItem>,
 }
 
-fn menu(code: &str, label: &str, path: &str, icon: &str, group: &str) -> MenuItem {
-    MenuItem {
-        code: code.to_string(),
-        label: label.to_string(),
-        path: path.to_string(),
-        icon: icon.to_string(),
-        group: group.to_string(),
-    }
-}
-
-/// Build deduplicated navigation menus accessible for the given role codes.
-pub fn get_menus_for_roles(role_codes: &[String]) -> Vec<MenuItem> {
-    let mut items = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    let mut push = |item: MenuItem| {
-        if seen.insert(item.code.clone()) {
-            items.push(item);
-        }
-    };
-
-    push(menu("dashboard", "Dashboard", "/dashboard", "layout-dashboard", "Umum"));
-
-    for role in role_codes {
-        match role.as_str() {
-            "ADMIN" => {
-                push(menu("admin_roles", "Kelola Role", "/admin/roles", "shield", "Administrasi"));
-                push(menu("academic_years", "Tahun Ajaran & Periode", "/akademik/tahun-ajaran", "calendar", "Akademik"));
-                push(menu("ppdb", "Penerimaan Siswa (PPDB)", "/ppdb", "user-plus", "Penerimaan"));
-                push(menu("transfers", "Siswa Pindahan (Mutasi)", "/mutasi", "arrow-left-right", "Penerimaan"));
-                push(menu("teacher_recruitment", "Rekrutmen Guru", "/rekrutmen-guru", "briefcase", "Kepegawaian"));
-                push(menu("class_rooms", "Rombongan Belajar", "/kelas", "school", "Akademik"));
-                push(menu("students", "Data Siswa", "/siswa", "users", "Akademik"));
-                push(menu("teachers", "Data Guru", "/guru", "graduation-cap", "Akademik"));
-                push(menu("reports", "Rapor & Kelulusan", "/rapor", "file-text", "Evaluasi"));
-            }
-            "OPERATOR" => {
-                push(menu("academic_years", "Tahun Ajaran & Periode", "/akademik/tahun-ajaran", "calendar", "Akademik"));
-                push(menu("ppdb", "Penerimaan Siswa (PPDB)", "/ppdb", "user-plus", "Penerimaan"));
-                push(menu("transfers", "Siswa Pindahan (Mutasi)", "/mutasi", "arrow-left-right", "Penerimaan"));
-                push(menu("teacher_recruitment", "Rekrutmen Guru", "/rekrutmen-guru", "briefcase", "Kepegawaian"));
-                push(menu("class_rooms", "Rombongan Belajar", "/kelas", "school", "Akademik"));
-                push(menu("students", "Data Siswa", "/siswa", "users", "Akademik"));
-                push(menu("teachers", "Data Guru", "/guru", "graduation-cap", "Akademik"));
-            }
-            "TEACHER" => {
-                push(menu("my_classes", "Kelas Ampuan", "/kelas-ampuan", "book-open", "Pengajaran"));
-                push(menu("grade_components", "Komponen Penilaian", "/penilaian/komponen", "sliders", "Penilaian"));
-                push(menu("student_grades", "Input Nilai Siswa", "/penilaian/nilai", "clipboard-check", "Penilaian"));
-            }
-            "HOMEROOM_TEACHER" => {
-                push(menu("homeroom_class", "Kelas Perwalian", "/wali-kelas", "users", "Perwalian"));
-                push(menu("attendance", "Rekap Absensi", "/wali-kelas/absensi", "calendar-check", "Perwalian"));
-                push(menu("reports", "Rapor & Kenaikan Kelas", "/rapor", "file-text", "Evaluasi"));
-            }
-            "STUDENT" => {
-                push(menu("my_class_info", "Kelas & Pengajar", "/siswa/kelas", "school", "Akademik"));
-                push(menu("my_grades", "Progres Nilai", "/siswa/nilai", "bar-chart", "Akademik"));
-                push(menu("my_reports", "Rapor Digital", "/siswa/rapor", "file-text", "Akademik"));
-            }
-            "GUARDIAN" => {
-                push(menu("child_progress", "Progres Belajar Anak", "/wali/progres", "bar-chart", "Pemantauan"));
-                push(menu("child_reports", "Rapor Anak", "/wali/rapor", "file-text", "Pemantauan"));
-            }
-            "APPLICANT" => {
-                push(menu("ppdb_registration", "Pendaftaran PPDB", "/ppdb/daftar", "user-plus", "PPDB"));
-                push(menu("ppdb_status", "Status Seleksi PPDB", "/ppdb/status", "check-circle", "PPDB"));
-            }
-            _ => {}
-        }
-    }
-
-    push(menu("account", "Pengaturan Akun", "/akun", "user-cog", "Umum"));
-    items
-}
-
 /// Fetch accessible menus from database (`auth_schema.menus` + `auth_schema.role_menus`).
 pub async fn get_menus_for_roles_db(
     pool: &Pool<Postgres>,
@@ -956,20 +894,6 @@ pub async fn get_menus_for_roles_db(
             group: r.group,
         })
         .collect())
-}
-
-/// Fetch user roles from database and return accessible menus from `auth_schema.menus`.
-pub async fn get_user_menus(
-    pool: &Pool<Postgres>,
-    user_id: i64,
-) -> Result<UserMenusResponse, String> {
-    let role_codes = get_user_roles(pool, user_id).await?;
-    let menus = get_menus_for_roles_db(pool, &role_codes).await?;
-    Ok(UserMenusResponse {
-        user_id,
-        role_codes,
-        menus,
-    })
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -1084,6 +1008,7 @@ struct MenuRow {
 struct UserRow {
     id: i64,
     username: String,
+    #[allow(dead_code)]
     email: Option<String>,
     password_hash: String,
     full_name: String,

@@ -37,6 +37,7 @@ pub fn current_trace_id() -> Option<String> {
 }
 
 /// Run a future with request locale bound for `t!` lookups.
+#[allow(dead_code)]
 pub async fn scope_locale<F>(locale: String, fut: F) -> F::Output
 where
     F: std::future::Future,

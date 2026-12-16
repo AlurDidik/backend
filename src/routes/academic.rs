@@ -232,6 +232,7 @@ pub fn academic_swagger() -> SwaggerUi {
     post,
     path = "/api/v1/academic/admissions",
     tag = "Academic",
+    // header(name="Authorization", description="Bearer token", required = true),
     request_body = CreateAdmissionRequest,
     responses(
         (status = 201, description = "Admission created", body = AdmissionResponse),

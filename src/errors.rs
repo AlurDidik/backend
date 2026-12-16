@@ -11,6 +11,7 @@ use crate::routes::{ErrorDetail, ErrorResponse};
 /// across all API endpoints. Implements `IntoResponse` to automatically convert
 /// to appropriate HTTP responses with JSON error bodies.
 #[derive(Debug)]
+#[allow(dead_code)]
 pub enum AppError {
     /// 400 Bad Request - invalid input, validation failed, etc.
     BadRequest(String),
@@ -58,6 +59,7 @@ pub enum AppError {
     },
 }
 
+#[allow(dead_code)]
 impl AppError {
     /// Create a `BadRequest` error
     pub fn bad_request(msg: impl Into<String>) -> Self {
