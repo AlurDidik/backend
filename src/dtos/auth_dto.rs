@@ -1,0 +1,82 @@
+use serde::Deserialize;
+use utoipa::{IntoParams, ToSchema};
+
+pub use crate::auth::{
+    AssignRoleMenusRequest, LoginRequest, LoginResponse, MenuItem, PasswordResetTokenResponse,
+    RegisterRequest, RegisterResponse, UpsertMenuRequest, UserMenusResponse,
+};
+pub use crate::auth_ops::{
+    AdminUserItem, AssignRolePermissionsRequest, AuditLogItem, MeResponse, PermissionItem,
+    ResendVerificationRequest, ResendVerificationResponse, RoleItem, UpdateUserStatusRequest,
+    UserSessionItem,
+};
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct VerifyAccountRequest {
+    pub token: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct RefreshSessionRequest {
+    pub refresh_token: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct LogoutRequest {
+    #[allow(dead_code)]
+    pub user_id: Option<i64>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct ChangePasswordRequest {
+    #[allow(dead_code)]
+    pub user_id: Option<i64>,
+    pub current_password: String,
+    pub new_password: String,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PasswordResetRequestBody {
+    pub identifier: String,
+    pub channel: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct PasswordResetConfirmBody {
+    pub token: String,
+    pub new_password: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub struct AssignRoleRequest {
+    pub user_id: i64,
+    pub role_code: String,
+    pub assigned_by: Option<i64>,
+}
+
+#[derive(Debug, serde::Serialize, ToSchema)]
+pub struct UserPermissionsResponse {
+    pub user_id: i64,
+    pub permissions: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct UserListQuery {
+    pub search: Option<String>,
+    pub is_active: Option<bool>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct AuditLogQuery {
+    pub user_id: Option<i64>,
+    pub event_type: Option<String>,
+    pub limit: Option<i64>,
+}

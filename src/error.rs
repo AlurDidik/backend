@@ -3,7 +3,7 @@ use axum::response::IntoResponse;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::routes::{ErrorDetail, ErrorResponse};
+use crate::dtos::{ErrorDetail, ErrorResponse};
 
 /// Unified error type for the AlurDidik Backend API.
 ///

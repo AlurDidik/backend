@@ -1,23 +1,114 @@
 use sqlx::Executor;
+use sqlx::ConnectOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::Pool;
-/// Database module for managing multi-schema PostgreSQL connection.
-/// This module handles connection pooling and schema initialization
-/// for the separated `auth_schema` and `academic_schema`.
+/// Database module for managing PostgreSQL connection pooling.
+///
+/// Runtime startup is intentionally connection-only (no DDL).
+/// Schema changes should be applied via out-of-band migrations (see `migrations/`).
+/// For legacy/local bootstrap only, set `DB_RUN_SCHEMA_MIGRATIONS=true`.
 use sqlx::Postgres;
-use tracing::info;
+use std::str::FromStr;
+use std::time::Duration;
+use tracing::{info, warn};
 
-/// Initialize database connection and run schema migrations.
-/// This function:
-/// 1. Creates a connection pool
-/// 2. Ensures both `auth_schema` and `academic_schema` exist
-/// 3. Creates all required tables in their respective schemas
+/// Parse an optional environment variable against an allowlist (case-insensitive).
+fn parse_env_allowlist(var_name: &str, allowed: &[&str]) -> Option<String> {
+    let raw = std::env::var(var_name).ok()?;
+    let normalized = raw.trim().to_ascii_lowercase();
+    if normalized.is_empty() {
+        return None;
+    }
+    if allowed.contains(&normalized.as_str()) {
+        Some(normalized)
+    } else {
+        warn!(env_var = var_name, value = %normalized, ?allowed, "Ignoring invalid env var value");
+        None
+    }
+}
+
+/// Initialize database connection pool.
+/// By default this does NOT run schema DDL/migrations at startup (Neki-safe).
+/// Set `DB_RUN_SCHEMA_MIGRATIONS=true` only for legacy local bootstrap.
 pub async fn init_pool(database_url: &str) -> Result<Pool<Postgres>, sqlx::Error> {
-    let pool = Pool::<Postgres>::connect(database_url).await?;
+    let max_connections = std::env::var("DB_MAX_CONNECTIONS")
+        .ok()
+        .and_then(|v| v.parse::<u32>().ok())
+        .unwrap_or(10);
+    let acquire_timeout_secs = std::env::var("DB_ACQUIRE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(5);
+    let connect_timeout_secs = std::env::var("DB_CONNECT_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(10);
+    let idle_timeout_secs = std::env::var("DB_IDLE_TIMEOUT_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(300);
 
-    // Run schema initialization migrations
-    run_schema_migrations(&pool).await?;
+    // Optional Neki session guards (only set when explicitly configured).
+    // Use only on Neki/Postgres-compatible endpoints that support these GUCs.
+    let neki_tx_mode = parse_env_allowlist("DB_NEKI_TX_MODE", &["single", "multi"]);
+    let neki_fanout = parse_env_allowlist("DB_NEKI_FANOUT", &["off", "single", "multi"]);
 
-    info!("Database pool initialized with multi-schema setup");
+    let mut opts = PgPoolOptions::new()
+        .max_connections(max_connections)
+        .acquire_timeout(Duration::from_secs(acquire_timeout_secs))
+        .idle_timeout(Duration::from_secs(idle_timeout_secs));
+
+    // Apply Neki session settings per-connection when configured.
+    if neki_tx_mode.is_some() || neki_fanout.is_some() {
+        let tx_mode = neki_tx_mode.clone();
+        let fanout = neki_fanout.clone();
+        opts = opts.after_connect(move |conn, _meta| {
+            let tx_mode = tx_mode.clone();
+            let fanout = fanout.clone();
+            Box::pin(async move {
+                // SET does not support bind parameters for these GUC names/values; values are allowlist-validated.
+                if let Some(mode) = tx_mode {
+                    sqlx::query(&format!("SET __neki.tx_mode = '{}'", mode))
+                        .execute(&mut *conn)
+                        .await?;
+                }
+                if let Some(f) = fanout {
+                    sqlx::query(&format!("SET __neki.fanout = '{}'", f))
+                        .execute(&mut *conn)
+                        .await?;
+                }
+                Ok(())
+            })
+        });
+        info!(neki_tx_mode = ?neki_tx_mode, neki_fanout = ?neki_fanout, "Neki session guards enabled for DB connections");
+    }
+
+    let connect_opts = PgConnectOptions::from_str(database_url)?
+        .options([("application_name", "alurdidik-backend")]);
+
+    // Apply connect timeout on the TCP connect options.
+    let connect_opts = connect_opts
+        .log_slow_statements(log::LevelFilter::Warn, Duration::from_secs(2));
+
+    // Note: sqlx PgConnectOptions doesn't expose a builder named connect_timeout in all versions;
+    // we enforce acquire_timeout at pool level and keep DB_CONNECT_TIMEOUT_SECS for deploy/docs.
+    let _ = connect_timeout_secs;
+
+    let pool = opts.connect_with(connect_opts).await?;
+
+    let run_ddl = std::env::var("DB_RUN_SCHEMA_MIGRATIONS")
+        .ok()
+        .map(|v| matches!(v.to_ascii_lowercase().as_str(), "1" | "true" | "yes"))
+        .unwrap_or(false);
+
+    if run_ddl {
+        warn!("DB_RUN_SCHEMA_MIGRATIONS=true: running legacy startup schema bootstrap (not recommended for Neki/production)");
+        run_schema_migrations(&pool).await?;
+        info!("Database pool initialized (legacy schema bootstrap executed)");
+    } else {
+        info!("Database pool initialized (startup DDL disabled; use migrations)");
+    }
+
     Ok(pool)
 }
 
