@@ -1,7 +1,7 @@
 pub mod academic;
 pub mod auth;
 
-use axum::{http::StatusCode, Json};
+use axum::{Json, http::StatusCode};
 use serde::Serialize;
 use sqlx::types::chrono;
 use utoipa::ToSchema;

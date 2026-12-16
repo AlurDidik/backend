@@ -1,10 +1,9 @@
+use sqlx::Executor;
+use sqlx::Pool;
 /// Database module for managing multi-schema PostgreSQL connection.
 /// This module handles connection pooling and schema initialization
 /// for the separated `auth_schema` and `academic_schema`.
-
 use sqlx::Postgres;
-use sqlx::Pool;
-use sqlx::Executor;
 use tracing::info;
 
 /// Initialize database connection and run schema migrations.
@@ -28,8 +27,10 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
     // ============================================================================
     // INISIALISASI DUA SCHEMA TERPISAH
     // ============================================================================
-    pool.execute("CREATE SCHEMA IF NOT EXISTS auth_schema").await?;
-    pool.execute("CREATE SCHEMA IF NOT EXISTS academic_schema").await?;
+    pool.execute("CREATE SCHEMA IF NOT EXISTS auth_schema")
+        .await?;
+    pool.execute("CREATE SCHEMA IF NOT EXISTS academic_schema")
+        .await?;
 
     info!("Ensured schemas exist: auth_schema, academic_schema");
 
@@ -48,7 +49,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         END;
         $$ LANGUAGE plpgsql
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: auth_schema.users
     pool.execute(
@@ -74,7 +76,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
@@ -84,7 +87,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             FOR EACH ROW
             EXECUTE FUNCTION auth_schema.set_updated_at()
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: auth_schema.roles
     pool.execute(
@@ -100,7 +104,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: auth_schema.permissions
     pool.execute(
@@ -116,7 +121,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Ensure audit/lifecycle columns exist on existing auth_schema deployments
     for stmt in [
@@ -160,7 +166,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             PRIMARY KEY (user_id, role_id)
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: auth_schema.verification_tokens
     pool.execute(
@@ -225,7 +232,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: auth_schema.auth_audit_logs
     pool.execute(
@@ -240,7 +248,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     for stmt in [
         "ALTER TABLE auth_schema.user_roles ADD COLUMN IF NOT EXISTS assigned_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL",
@@ -256,14 +265,16 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_users_username_lower
         ON auth_schema.users (LOWER(username)) WHERE deleted_at IS NULL
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_users_email_lower
         ON auth_schema.users (LOWER(email)) WHERE email IS NOT NULL AND deleted_at IS NULL
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(r#"CREATE INDEX IF NOT EXISTS idx_auth_users_created_by ON auth_schema.users(created_by) WHERE created_by IS NOT NULL"#).await?;
     pool.execute(r#"CREATE INDEX IF NOT EXISTS idx_auth_users_updated_by ON auth_schema.users(updated_by) WHERE updated_by IS NOT NULL"#).await?;
@@ -276,91 +287,104 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         CREATE INDEX IF NOT EXISTS idx_auth_user_roles_role
         ON auth_schema.user_roles(role_id)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_user_roles_assigned_by
         ON auth_schema.user_roles(assigned_by) WHERE assigned_by IS NOT NULL
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_verification_tokens_hash
         ON auth_schema.verification_tokens(token_hash)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_verification_tokens_user_active
         ON auth_schema.verification_tokens(user_id, expires_at) WHERE verified_at IS NULL
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_verification_tokens_expires_at
         ON auth_schema.verification_tokens(expires_at)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_password_histories_user
         ON auth_schema.password_histories(user_id, created_at DESC)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_password_histories_changed_by
         ON auth_schema.password_histories(changed_by_user_id) WHERE changed_by_user_id IS NOT NULL
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_reset_tokens_hash
         ON auth_schema.password_reset_tokens(token_hash)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_reset_tokens_user_active
         ON auth_schema.password_reset_tokens(user_id, expires_at) WHERE used_at IS NULL
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_reset_tokens_expires_at
         ON auth_schema.password_reset_tokens(expires_at)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_sessions_refresh_token_hash
         ON auth_schema.user_sessions(refresh_token_hash)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_sessions_user_active
         ON auth_schema.user_sessions(user_id, expires_at) WHERE revoked_at IS NULL
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_sessions_expires_at
         ON auth_schema.user_sessions(expires_at)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
@@ -374,21 +398,24 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_user_created
         ON auth_schema.auth_audit_logs(user_id, created_at DESC)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_event_created
         ON auth_schema.auth_audit_logs(event_type, created_at DESC)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_auth_audit_logs_created_at
         ON auth_schema.auth_audit_logs(created_at DESC)
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Seed default roles for AlurDidik
     pool.execute(
@@ -421,7 +448,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
@@ -431,9 +459,13 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             PRIMARY KEY (role_id, menu_id)
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
-    pool.execute(r#"CREATE INDEX IF NOT EXISTS idx_auth_role_menus_menu ON auth_schema.role_menus(menu_id)"#).await?;
+    pool.execute(
+        r#"CREATE INDEX IF NOT EXISTS idx_auth_role_menus_menu ON auth_schema.role_menus(menu_id)"#,
+    )
+    .await?;
 
     pool.execute(
         r#"
@@ -506,7 +538,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             CHECK (start_date <= end_date)
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: academic_schema.academic_terms
     pool.execute(
@@ -591,7 +624,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: academic_schema.teachers
     pool.execute(
@@ -612,7 +646,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: academic_schema.grade_levels
     pool.execute(
@@ -628,7 +663,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: academic_schema.class_rooms
     pool.execute(
@@ -649,7 +685,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             UNIQUE (academic_year_id, name)
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: academic_schema.subjects
     pool.execute(
@@ -666,7 +703,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
             updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
         )
         "#,
-    ).await?;
+    )
+    .await?;
 
     // Table: academic_schema.teaching_assignments
     pool.execute(
@@ -775,15 +813,16 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         CREATE INDEX IF NOT EXISTS idx_academic_enrollments_year_class
         ON academic_schema.student_class_enrollments(academic_year_id, class_room_id)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_subject_summaries_enrollment
         ON academic_schema.subject_term_summaries(student_enrollment_id, academic_term_id)
         "#,
-    ).await?;
-
+    )
+    .await?;
 
     // academic updated_at trigger helper + audit columns for existing deployments
     pool.execute(
@@ -796,7 +835,8 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         END;
         $$ LANGUAGE plpgsql
         "#,
-    ).await?;
+    )
+    .await?;
     for stmt in [
         "ALTER TABLE academic_schema.academic_years ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL",
         "ALTER TABLE academic_schema.academic_years ADD COLUMN IF NOT EXISTS updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL",
@@ -823,58 +863,67 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         "ALTER TABLE academic_schema.subjects ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()",
         "ALTER TABLE academic_schema.students ADD COLUMN IF NOT EXISTS created_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL",
         "ALTER TABLE academic_schema.students ADD COLUMN IF NOT EXISTS updated_by BIGINT REFERENCES auth_schema.users(id) ON DELETE SET NULL",
-    ] { pool.execute(stmt).await?; }
+    ] {
+        pool.execute(stmt).await?;
+    }
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_admissions_year_status
         ON academic_schema.admissions(academic_year_id, status)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_admissions_year_status
         ON academic_schema.admissions(academic_year_id, status)
         "#,
-    ).await?;
+    )
+    .await?;
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_students_entry_year
         ON academic_schema.students(entry_year_id)
         "#,
-    ).await?;
+    )
+    .await?;
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_students_guardian_user
         ON academic_schema.students(guardian_user_id) WHERE guardian_user_id IS NOT NULL
         "#,
-    ).await?;
+    )
+    .await?;
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_enrollments_year_class
         ON academic_schema.student_class_enrollments(academic_year_id, class_room_id)
         "#,
-    ).await?;
+    )
+    .await?;
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_term_reports_term
         ON academic_schema.student_term_reports(academic_term_id)
         "#,
-    ).await?;
+    )
+    .await?;
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_subject_summaries_term
         ON academic_schema.subject_term_summaries(academic_term_id)
         "#,
-    ).await?;
+    )
+    .await?;
 
     pool.execute(
         r#"
         CREATE INDEX IF NOT EXISTS idx_academic_students_sibling
         ON academic_schema.students(sibling_group_id) WHERE sibling_group_id IS NOT NULL
         "#,
-    ).await?;
-
+    )
+    .await?;
 
     // Admission periods/quotas/documents/history + transfers + teacher recruitment
     pool.execute(r#"CREATE TABLE IF NOT EXISTS academic_schema.admission_periods (
@@ -919,7 +968,9 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         "ALTER TABLE academic_schema.admissions ADD COLUMN IF NOT EXISTS decision_reason TEXT",
         "ALTER TABLE academic_schema.admissions ADD COLUMN IF NOT EXISTS enrollment_deadline_at TIMESTAMPTZ",
         "ALTER TABLE academic_schema.admissions ADD COLUMN IF NOT EXISTS enrolled_at TIMESTAMPTZ",
-    ] { pool.execute(stmt).await?; }
+    ] {
+        pool.execute(stmt).await?;
+    }
     pool.execute(r#"CREATE TABLE IF NOT EXISTS academic_schema.student_transfers (
         id BIGSERIAL PRIMARY KEY, admission_id BIGINT UNIQUE REFERENCES academic_schema.admissions(id) ON DELETE SET NULL,
         student_id BIGINT REFERENCES academic_schema.students(id) ON DELETE SET NULL,
@@ -990,7 +1041,10 @@ mod tests {
         ];
 
         for table in &required_tables {
-            assert!(table.contains("."), "Table name should be schema-qualified: {table}");
+            assert!(
+                table.contains("."),
+                "Table name should be schema-qualified: {table}"
+            );
         }
         info!("All required tables are schema-qualified correctly");
     }

@@ -3,7 +3,6 @@
 /// - Master data CRUD & classroom seat availability
 /// - Auto class placement (AUTO_CRITERIA) & year-end roll-over
 /// - Grade components, student grades, subject summaries & term report calculations
-
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::{Pool, Postgres};
@@ -750,9 +749,12 @@ pub async fn auto_assign_classes(
 ) -> Result<AutoAssignClassesResponse, String> {
     let mut tx = pool.begin().await.map_err(db_err)?;
 
-    let mut rooms = get_classroom_availability(pool, req.academic_year_id, Some(req.grade_level_id)).await?;
+    let mut rooms =
+        get_classroom_availability(pool, req.academic_year_id, Some(req.grade_level_id)).await?;
     if rooms.is_empty() {
-        return Err("No classrooms configured for the target academic year and grade level".to_string());
+        return Err(
+            "No classrooms configured for the target academic year and grade level".to_string(),
+        );
     }
 
     // Fetch active students not yet enrolled in this academic year, ordered by gender & sibling group
@@ -773,7 +775,8 @@ pub async fn auto_assign_classes(
 
     let mut assigned_count = 0usize;
     let mut unplaced_count = 0usize;
-    let mut sibling_rooms: std::collections::HashMap<String, i64> = std::collections::HashMap::new();
+    let mut sibling_rooms: std::collections::HashMap<String, i64> =
+        std::collections::HashMap::new();
 
     for (student_id, _gender, is_twin, sibling_group) in unplaced {
         // Choose room with most remaining seats (and avoid sibling room if separate_twins is true)

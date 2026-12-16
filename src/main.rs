@@ -1,15 +1,14 @@
-/// Main entry point for the AlurDidik Backend API.
-///
-/// Initializes the database connection pool with multi-schema architecture:
-/// - `auth_schema`: Identity & Access Management (IAM), sessions, password history, audit logs
-/// - `academic_schema`: PPDB, students, teachers, grades, reports, and academic operations
-
-mod errors;
 mod academic;
 mod academic_ops;
 mod auth;
 mod auth_ops;
 mod database;
+/// Main entry point for the AlurDidik Backend API.
+///
+/// Initializes the database connection pool with multi-schema architecture:
+/// - `auth_schema`: Identity & Access Management (IAM), sessions, password history, audit logs
+/// - `academic_schema`: PPDB, students, teachers, grades, reports, and academic operations
+mod errors;
 mod i18n;
 mod logging;
 mod routes;
@@ -97,19 +96,19 @@ pub fn create_app(pool: Pool<Postgres>) -> Router {
     // Last `.layer()` is outermost on request.
     // Flow: cors -> request_id -> locale -> logging -> timing -> rate_limit -> handler
     router
-        .layer(rate_limit_layer)                         // Tower rate limiting (429 via AppError::RateLimit)
-        .layer(from_fn(timing_middleware))               // Request latency tracking
+        .layer(rate_limit_layer) // Tower rate limiting (429 via AppError::RateLimit)
+        .layer(from_fn(timing_middleware)) // Request latency tracking
         .layer(from_fn(logging::http_logging_middleware)) // HTTP request logging
-        .layer(from_fn(locale_middleware))               // Bind locale for rust_i18n
-        .layer(from_fn(request_id_middleware))           // Request ID correlation
-        .layer(from_fn(cors_middleware))                 // CORS headers & OPTIONS preflight (outermost)
+        .layer(from_fn(locale_middleware)) // Bind locale for rust_i18n
+        .layer(from_fn(request_id_middleware)) // Request ID correlation
+        .layer(from_fn(cors_middleware)) // CORS headers & OPTIONS preflight (outermost)
 }
 
 async fn cors_middleware(
     req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    use axum::http::{header, Method, StatusCode};
+    use axum::http::{Method, StatusCode, header};
     use axum::response::IntoResponse;
 
     let allowed = env::var("CORS_ALLOWED_ORIGINS")
@@ -164,7 +163,10 @@ async fn cors_middleware(
 }
 
 /// Bind request locale (from Accept-Language) for localized responses.
-async fn locale_middleware(req: axum::extract::Request, next: axum::middleware::Next) -> axum::response::Response {
+async fn locale_middleware(
+    req: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
     let locale = crate::i18n::resolve_locale(req.headers());
     let trace_id = req
         .headers()
@@ -262,7 +264,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("   - auth_schema: IAM, sessions, password history & audit");
     println!("   - academic_schema: PPDB, students, teachers, grades & reports");
     println!("📖 Swagger UI (Auth):     http://{}/api/v1/auth/docs", addr);
-    println!("📖 Swagger UI (Academic): http://{}/api/v1/academic/docs", addr);
+    println!(
+        "📖 Swagger UI (Academic): http://{}/api/v1/academic/docs",
+        addr
+    );
 
     let app = create_app(pool);
     let listener = tokio::net::TcpListener::bind(&addr).await?;
@@ -292,9 +297,19 @@ mod tests {
         let academic_spec = routes::academic::AcademicApiDoc::openapi();
 
         assert!(auth_spec.paths.paths.contains_key("/api/v1/auth/login"));
-        assert!(!auth_spec.paths.paths.contains_key("/api/v1/academic/admissions"));
+        assert!(
+            !auth_spec
+                .paths
+                .paths
+                .contains_key("/api/v1/academic/admissions")
+        );
 
-        assert!(academic_spec.paths.paths.contains_key("/api/v1/academic/admissions"));
+        assert!(
+            academic_spec
+                .paths
+                .paths
+                .contains_key("/api/v1/academic/admissions")
+        );
         assert!(!academic_spec.paths.paths.contains_key("/api/v1/auth/login"));
     }
 }

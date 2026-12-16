@@ -244,14 +244,65 @@ fn localize_message(msg: &str) -> String {
 
 fn looks_like_i18n_key(msg: &str) -> bool {
     !msg.is_empty()
-        && msg.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
+        && msg
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-')
         && msg.contains('.')
 }
 
 impl From<String> for AppError {
     fn from(s: String) -> Self {
-        Self::BadRequest(s)
+        classify_message_error(&s)
     }
+}
+
+impl From<&str> for AppError {
+    fn from(s: &str) -> Self {
+        classify_message_error(s)
+    }
+}
+
+fn classify_message_error(msg: &str) -> AppError {
+    let lower = msg.to_lowercase();
+
+    // Prefer stable i18n keys when available.
+    if lower.contains("not_found") || lower.contains("not found") {
+        return AppError::NotFound(msg.to_string());
+    }
+    if lower.contains("invalid_credentials")
+        || lower.contains("invalid credentials")
+        || lower.contains("invalid_or_expired")
+        || lower.contains("invalid or expired")
+        || lower.contains("unauthorized")
+        || lower.contains("missing or invalid authorization")
+        || lower.contains("current_password_incorrect")
+        || lower.contains("incorrect")
+        || (lower.contains("token")
+            && (lower.contains("invalid")
+                || lower.contains("expired")
+                || lower.contains("missing")))
+    {
+        return AppError::Unauthorized(msg.to_string());
+    }
+    if lower.contains("forbidden")
+        || lower.contains("admin role is required")
+        || lower.contains("not_verified")
+        || lower.contains("not verified")
+        || lower.contains("disabled")
+        || lower.contains("locked")
+        || lower.contains("already verified")
+    {
+        return AppError::Forbidden(msg.to_string());
+    }
+    if lower.contains("already exists")
+        || lower.contains("conflict")
+        || lower.contains("duplicate")
+        || lower.contains("reuse recent passwords")
+    {
+        return AppError::Conflict(msg.to_string());
+    }
+
+    AppError::BadRequest(msg.to_string())
 }
 
 impl std::error::Error for AppError {}
@@ -331,7 +382,9 @@ impl IntoResponse for AppError {
         if status == StatusCode::TOO_MANY_REQUESTS {
             if let Some(secs) = retry_after {
                 if let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string()) {
-                    response.headers_mut().insert(axum::http::header::RETRY_AFTER, value);
+                    response
+                        .headers_mut()
+                        .insert(axum::http::header::RETRY_AFTER, value);
                 }
             }
         }

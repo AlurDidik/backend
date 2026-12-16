@@ -1,9 +1,9 @@
 use axum::{
+    Json, Router,
     extract::{Path, Query, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post, put},
-    Json, Router,
 };
 use serde::Deserialize;
 use sqlx::{Pool, Postgres};
@@ -11,36 +11,38 @@ use utoipa::{IntoParams, OpenApi, ToSchema};
 use utoipa_swagger_ui::SwaggerUi;
 
 use crate::academic_ops::{
-    auto_assign_classes, calculate_subject_summaries, calculate_term_reports,
-    create_academic_term, create_academic_year, create_class_room, create_grade_component,
-    create_grade_level, create_subject, create_teacher, create_teaching_assignment,
-    decide_transfer, get_admission_detail, get_classroom_availability, list_academic_terms,
-    list_academic_years, list_admission_periods, list_admission_quotas, list_admissions,
-    list_class_rooms, list_grade_components, list_grade_levels, list_subjects,
-    list_teacher_applications, list_teacher_vacancies, list_teachers, list_teaching_assignments,
-    list_transfers, rollover_academic_year, update_report_attendance, upsert_student_grade,
-    verify_admission_document, AcademicTermItem, AcademicYearItem, AcademicYearRolloverRequest,
-    AcademicYearRolloverResponse, AdmissionPeriodItem, AdmissionQuotaItem, AdmissionSummaryItem,
-    AutoAssignClassesRequest, AutoAssignClassesResponse, CalculateCountResponse,
-    CalculateSubjectSummariesRequest, CalculateTermReportsRequest, ClassRoomAvailabilityItem,
-    ClassRoomItem, CreateAcademicTermRequest, CreateAcademicYearRequest, CreateClassRoomRequest,
+    AcademicTermItem, AcademicYearItem, AcademicYearRolloverRequest, AcademicYearRolloverResponse,
+    AdmissionPeriodItem, AdmissionQuotaItem, AdmissionSummaryItem, AutoAssignClassesRequest,
+    AutoAssignClassesResponse, CalculateCountResponse, CalculateSubjectSummariesRequest,
+    CalculateTermReportsRequest, ClassRoomAvailabilityItem, ClassRoomItem,
+    CreateAcademicTermRequest, CreateAcademicYearRequest, CreateClassRoomRequest,
     CreateGradeComponentRequest, CreateGradeLevelRequest, CreateSubjectRequest,
     CreateTeacherRequest, CreateTeachingAssignmentRequest, GradeComponentItem, GradeLevelItem,
     StudentGradeItem, SubjectItem, TeacherApplicationItem, TeacherItem, TeacherVacancyItem,
     TeachingAssignmentItem, TransferDecisionRequest, TransferItem, UpdateReportAttendanceRequest,
-    UpsertStudentGradeRequest, VerifyDocumentRequest, VerifyDocumentResponse,
+    UpsertStudentGradeRequest, VerifyDocumentRequest, VerifyDocumentResponse, auto_assign_classes,
+    calculate_subject_summaries, calculate_term_reports, create_academic_term,
+    create_academic_year, create_class_room, create_grade_component, create_grade_level,
+    create_subject, create_teacher, create_teaching_assignment, decide_transfer,
+    get_admission_detail, get_classroom_availability, list_academic_terms, list_academic_years,
+    list_admission_periods, list_admission_quotas, list_admissions, list_class_rooms,
+    list_grade_components, list_grade_levels, list_subjects, list_teacher_applications,
+    list_teacher_vacancies, list_teachers, list_teaching_assignments, list_transfers,
+    rollover_academic_year, update_report_attendance, upsert_student_grade,
+    verify_admission_document,
 };
 
 use crate::academic::{
-    add_admission_document, add_transfer_grade_conversion, create_admission, create_admission_period,
-    create_teacher_application, create_teacher_vacancy, create_transfer, decide_admission,
-    decide_teacher_application, enroll_student, get_student, get_term_report, publish_term_report,
-    upsert_admission_quota, AdmissionDecisionRequest, AdmissionDocumentRequest, AdmissionDocumentResponse,
-    AdmissionPeriodResponse, AdmissionQuotaResponse, AdmissionResponse, CreateAdmissionPeriodRequest,
-    CreateTeacherApplicationRequest, CreateTeacherVacancyRequest, CreateTransferRequest, EnrollStudent,
-    EnrollmentResponse, RegisterAdmission, StudentDetailResponse, TeacherApplicationDecisionRequest,
-    TeacherApplicationResponse, TeacherVacancyResponse, TermReportResponse, TransferGradeConversionRequest,
-    TransferResponse, UpsertAdmissionQuotaRequest,
+    AdmissionDecisionRequest, AdmissionDocumentRequest, AdmissionDocumentResponse,
+    AdmissionPeriodResponse, AdmissionQuotaResponse, AdmissionResponse,
+    CreateAdmissionPeriodRequest, CreateTeacherApplicationRequest, CreateTeacherVacancyRequest,
+    CreateTransferRequest, EnrollStudent, EnrollmentResponse, RegisterAdmission,
+    StudentDetailResponse, TeacherApplicationDecisionRequest, TeacherApplicationResponse,
+    TeacherVacancyResponse, TermReportResponse, TransferGradeConversionRequest, TransferResponse,
+    UpsertAdmissionQuotaRequest, add_admission_document, add_transfer_grade_conversion,
+    create_admission, create_admission_period, create_teacher_application, create_teacher_vacancy,
+    create_transfer, decide_admission, decide_teacher_application, enroll_student, get_student,
+    get_term_report, publish_term_report, upsert_admission_quota,
 };
 use crate::errors::{AppError, AppErrorSchema};
 use crate::routes::{ErrorResponse, MessageResponse};
@@ -184,38 +186,110 @@ pub struct AcademicApiDoc;
 
 pub fn academic_router(pool: Pool<Postgres>) -> Router {
     Router::new()
-        .route("/admissions", get(list_admissions_handler).post(create_admission_handler))
+        .route(
+            "/admissions",
+            get(list_admissions_handler).post(create_admission_handler),
+        )
         .route("/admissions/{id}", get(get_admission_detail_handler))
-        .route("/admission-periods", get(list_admission_periods_handler).post(create_admission_period_handler))
-        .route("/admission-periods/{id}/quotas", get(list_admission_quotas_handler))
+        .route(
+            "/admission-periods",
+            get(list_admission_periods_handler).post(create_admission_period_handler),
+        )
+        .route(
+            "/admission-periods/{id}/quotas",
+            get(list_admission_quotas_handler),
+        )
         .route("/admission-quotas", post(upsert_admission_quota_handler))
         .route("/admissions/{id}/decision", put(decide_admission_handler))
-        .route("/admissions/{id}/documents", post(add_admission_document_handler))
-        .route("/admission-documents/{id}/verify", put(verify_admission_document_handler))
-        .route("/transfers", get(list_transfers_handler).post(create_transfer_handler))
+        .route(
+            "/admissions/{id}/documents",
+            post(add_admission_document_handler),
+        )
+        .route(
+            "/admission-documents/{id}/verify",
+            put(verify_admission_document_handler),
+        )
+        .route(
+            "/transfers",
+            get(list_transfers_handler).post(create_transfer_handler),
+        )
         .route("/transfers/{id}/decision", put(decide_transfer_handler))
-        .route("/transfers/{id}/grade-conversions", post(add_transfer_grade_conversion_handler))
-        .route("/teacher-vacancies", get(list_teacher_vacancies_handler).post(create_teacher_vacancy_handler))
-        .route("/teacher-applications", get(list_teacher_applications_handler).post(create_teacher_application_handler))
-        .route("/teacher-applications/{id}/decision", put(decide_teacher_application_handler))
-        .route("/academic-years", get(list_academic_years_handler).post(create_academic_year_handler))
-        .route("/academic-years/{id}/rollover", post(rollover_academic_year_handler))
-        .route("/academic-terms", get(list_academic_terms_handler).post(create_academic_term_handler))
-        .route("/grade-levels", get(list_grade_levels_handler).post(create_grade_level_handler))
-        .route("/subjects", get(list_subjects_handler).post(create_subject_handler))
-        .route("/class-rooms", get(list_class_rooms_handler).post(create_class_room_handler))
-        .route("/class-rooms/availability", get(get_classroom_availability_handler))
-        .route("/class-rooms/auto-assign", post(auto_assign_classes_handler))
-        .route("/teachers", get(list_teachers_handler).post(create_teacher_handler))
-        .route("/teaching-assignments", get(list_teaching_assignments_handler).post(create_teaching_assignment_handler))
-        .route("/grade-components", get(list_grade_components_handler).post(create_grade_component_handler))
+        .route(
+            "/transfers/{id}/grade-conversions",
+            post(add_transfer_grade_conversion_handler),
+        )
+        .route(
+            "/teacher-vacancies",
+            get(list_teacher_vacancies_handler).post(create_teacher_vacancy_handler),
+        )
+        .route(
+            "/teacher-applications",
+            get(list_teacher_applications_handler).post(create_teacher_application_handler),
+        )
+        .route(
+            "/teacher-applications/{id}/decision",
+            put(decide_teacher_application_handler),
+        )
+        .route(
+            "/academic-years",
+            get(list_academic_years_handler).post(create_academic_year_handler),
+        )
+        .route(
+            "/academic-years/{id}/rollover",
+            post(rollover_academic_year_handler),
+        )
+        .route(
+            "/academic-terms",
+            get(list_academic_terms_handler).post(create_academic_term_handler),
+        )
+        .route(
+            "/grade-levels",
+            get(list_grade_levels_handler).post(create_grade_level_handler),
+        )
+        .route(
+            "/subjects",
+            get(list_subjects_handler).post(create_subject_handler),
+        )
+        .route(
+            "/class-rooms",
+            get(list_class_rooms_handler).post(create_class_room_handler),
+        )
+        .route(
+            "/class-rooms/availability",
+            get(get_classroom_availability_handler),
+        )
+        .route(
+            "/class-rooms/auto-assign",
+            post(auto_assign_classes_handler),
+        )
+        .route(
+            "/teachers",
+            get(list_teachers_handler).post(create_teacher_handler),
+        )
+        .route(
+            "/teaching-assignments",
+            get(list_teaching_assignments_handler).post(create_teaching_assignment_handler),
+        )
+        .route(
+            "/grade-components",
+            get(list_grade_components_handler).post(create_grade_component_handler),
+        )
         .route("/student-grades", post(upsert_student_grade_handler))
-        .route("/subject-summaries/calculate", post(calculate_subject_summaries_handler))
-        .route("/reports/{id}/attendance", put(update_report_attendance_handler))
+        .route(
+            "/subject-summaries/calculate",
+            post(calculate_subject_summaries_handler),
+        )
+        .route(
+            "/reports/{id}/attendance",
+            put(update_report_attendance_handler),
+        )
         .route("/reports/calculate", post(calculate_term_reports_handler))
         .route("/enrollments", post(enroll_student_handler))
         .route("/students/{id}", get(get_student_handler))
-        .route("/reports/{report_id}/publish", put(publish_term_report_handler))
+        .route(
+            "/reports/{report_id}/publish",
+            put(publish_term_report_handler),
+        )
         .route(
             "/students/{student_id}/reports/{academic_term_id}",
             get(get_term_report_handler),
@@ -320,15 +394,13 @@ async fn publish_term_report_handler(
     )
     .await
     {
-        Ok(()) => {
-            Ok((
-                StatusCode::OK,
-                Json(MessageResponse {
-                    message: crate::tr!("academic.term_report_publish_updated"),
-                }),
-            )
-                .into_response())
-        }
+        Ok(()) => Ok((
+            StatusCode::OK,
+            Json(MessageResponse {
+                message: crate::tr!("academic.term_report_publish_updated"),
+            }),
+        )
+            .into_response()),
         Err(err) => Err(AppError::bad_request(err)),
     }
 }
@@ -356,46 +428,115 @@ async fn get_term_report_handler(
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
-
 #[utoipa::path(post, path="/api/v1/academic/admission-periods", tag="Academic", request_body=CreateAdmissionPeriodRequest, responses((status=201, body=AdmissionPeriodResponse), (status=400, body=ErrorResponse)))]
-async fn create_admission_period_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateAdmissionPeriodRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_admission_period(&pool, &payload).await.map_err(AppError::bad_request)?; Ok((StatusCode::CREATED, Json(res)))
+async fn create_admission_period_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateAdmissionPeriodRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_admission_period(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
+    Ok((StatusCode::CREATED, Json(res)))
 }
 #[utoipa::path(post, path="/api/v1/academic/admission-quotas", tag="Academic", request_body=UpsertAdmissionQuotaRequest, responses((status=200, body=AdmissionQuotaResponse), (status=400, body=ErrorResponse)))]
-async fn upsert_admission_quota_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<UpsertAdmissionQuotaRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = upsert_admission_quota(&pool, &payload).await.map_err(AppError::bad_request)?; Ok((StatusCode::OK, Json(res)))
+async fn upsert_admission_quota_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<UpsertAdmissionQuotaRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = upsert_admission_quota(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
+    Ok((StatusCode::OK, Json(res)))
 }
 #[utoipa::path(put, path="/api/v1/academic/admissions/{id}/decision", tag="Academic", params(("id"=i64, Path, description="Admission ID")), request_body=AdmissionDecisionRequest, responses((status=200, body=AdmissionResponse), (status=400, body=ErrorResponse), (status=404, body=ErrorResponse)))]
-async fn decide_admission_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(payload): Json<AdmissionDecisionRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = decide_admission(&pool, id, &payload).await.map_err(|e| if e.contains("not found") || e.to_lowercase().contains("tidak ditemukan") { AppError::not_found(e) } else { AppError::bad_request(e) })?;
+async fn decide_admission_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(payload): Json<AdmissionDecisionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = decide_admission(&pool, id, &payload).await.map_err(|e| {
+        if e.contains("not found") || e.to_lowercase().contains("tidak ditemukan") {
+            AppError::not_found(e)
+        } else {
+            AppError::bad_request(e)
+        }
+    })?;
     Ok((StatusCode::OK, Json(res)))
 }
 #[utoipa::path(post, path="/api/v1/academic/admissions/{id}/documents", tag="Academic", params(("id"=i64, Path, description="Admission ID")), request_body=AdmissionDocumentRequest, responses((status=201, body=AdmissionDocumentResponse), (status=400, body=ErrorResponse)))]
-async fn add_admission_document_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(mut payload): Json<AdmissionDocumentRequest>) -> Result<impl IntoResponse, AppError> {
+async fn add_admission_document_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(mut payload): Json<AdmissionDocumentRequest>,
+) -> Result<impl IntoResponse, AppError> {
     payload.admission_id = id;
-    let res = add_admission_document(&pool, &payload).await.map_err(AppError::bad_request)?; Ok((StatusCode::CREATED, Json(res)))
+    let res = add_admission_document(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
+    Ok((StatusCode::CREATED, Json(res)))
 }
 #[utoipa::path(post, path="/api/v1/academic/transfers", tag="Academic", request_body=CreateTransferRequest, responses((status=201, body=TransferResponse), (status=400, body=ErrorResponse)))]
-async fn create_transfer_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateTransferRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_transfer(&pool, &payload).await.map_err(AppError::bad_request)?; Ok((StatusCode::CREATED, Json(res)))
+async fn create_transfer_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateTransferRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_transfer(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
+    Ok((StatusCode::CREATED, Json(res)))
 }
 #[utoipa::path(post, path="/api/v1/academic/transfers/{id}/grade-conversions", tag="Academic", params(("id"=i64, Path, description="Transfer ID")), request_body=TransferGradeConversionRequest, responses((status=201, body=MessageResponse), (status=400, body=ErrorResponse)))]
-async fn add_transfer_grade_conversion_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(mut payload): Json<TransferGradeConversionRequest>) -> Result<impl IntoResponse, AppError> {
+async fn add_transfer_grade_conversion_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(mut payload): Json<TransferGradeConversionRequest>,
+) -> Result<impl IntoResponse, AppError> {
     payload.transfer_id = id;
-    let cid = add_transfer_grade_conversion(&pool, &payload).await.map_err(AppError::bad_request)?;
-    Ok((StatusCode::CREATED, Json(MessageResponse { message: format!("Transfer grade conversion saved (id={cid})") })))
+    let cid = add_transfer_grade_conversion(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
+    Ok((
+        StatusCode::CREATED,
+        Json(MessageResponse {
+            message: format!("Transfer grade conversion saved (id={cid})"),
+        }),
+    ))
 }
 #[utoipa::path(post, path="/api/v1/academic/teacher-vacancies", tag="Academic", request_body=CreateTeacherVacancyRequest, responses((status=201, body=TeacherVacancyResponse), (status=400, body=ErrorResponse)))]
-async fn create_teacher_vacancy_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateTeacherVacancyRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_teacher_vacancy(&pool, &payload).await.map_err(AppError::bad_request)?; Ok((StatusCode::CREATED, Json(res)))
+async fn create_teacher_vacancy_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateTeacherVacancyRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_teacher_vacancy(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
+    Ok((StatusCode::CREATED, Json(res)))
 }
 #[utoipa::path(post, path="/api/v1/academic/teacher-applications", tag="Academic", request_body=CreateTeacherApplicationRequest, responses((status=201, body=TeacherApplicationResponse), (status=400, body=ErrorResponse)))]
-async fn create_teacher_application_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateTeacherApplicationRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_teacher_application(&pool, &payload).await.map_err(AppError::bad_request)?; Ok((StatusCode::CREATED, Json(res)))
+async fn create_teacher_application_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateTeacherApplicationRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_teacher_application(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
+    Ok((StatusCode::CREATED, Json(res)))
 }
 #[utoipa::path(put, path="/api/v1/academic/teacher-applications/{id}/decision", tag="Academic", params(("id"=i64, Path, description="Teacher application ID")), request_body=TeacherApplicationDecisionRequest, responses((status=200, body=TeacherApplicationResponse), (status=400, body=ErrorResponse), (status=404, body=ErrorResponse)))]
-async fn decide_teacher_application_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(payload): Json<TeacherApplicationDecisionRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = decide_teacher_application(&pool, id, &payload).await.map_err(|e| if e.contains("not found") || e.to_lowercase().contains("tidak ditemukan") { AppError::not_found(e) } else { AppError::bad_request(e) })?;
+async fn decide_teacher_application_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(payload): Json<TeacherApplicationDecisionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = decide_teacher_application(&pool, id, &payload)
+        .await
+        .map_err(|e| {
+            if e.contains("not found") || e.to_lowercase().contains("tidak ditemukan") {
+                AppError::not_found(e)
+            } else {
+                AppError::bad_request(e)
+            }
+        })?;
     Ok((StatusCode::OK, Json(res)))
 }
 
@@ -429,193 +570,354 @@ struct GradeComponentQuery {
 }
 
 #[utoipa::path(get, path="/api/v1/academic/admissions", tag="Academic", params(YearStatusQuery), responses((status=200, body=Vec<AdmissionSummaryItem>)))]
-async fn list_admissions_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<YearStatusQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_admissions(&pool, q.academic_year_id, q.status.as_deref()).await.map_err(AppError::bad_request)?;
+async fn list_admissions_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<YearStatusQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_admissions(&pool, q.academic_year_id, q.status.as_deref())
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/admissions/{id}", tag="Academic", params(("id"=i64, Path, description="Admission ID")), responses((status=200, body=AdmissionSummaryItem), (status=404, body=ErrorResponse)))]
-async fn get_admission_detail_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>) -> Result<impl IntoResponse, AppError> {
-    let res = get_admission_detail(&pool, id).await.map_err(AppError::not_found)?;
+async fn get_admission_detail_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = get_admission_detail(&pool, id)
+        .await
+        .map_err(AppError::not_found)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/admission-periods", tag="Academic", params(YearQuery), responses((status=200, body=Vec<AdmissionPeriodItem>)))]
-async fn list_admission_periods_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<YearQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_admission_periods(&pool, q.academic_year_id).await.map_err(AppError::bad_request)?;
+async fn list_admission_periods_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<YearQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_admission_periods(&pool, q.academic_year_id)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/admission-periods/{id}/quotas", tag="Academic", params(("id"=i64, Path, description="Admission period ID")), responses((status=200, body=Vec<AdmissionQuotaItem>)))]
-async fn list_admission_quotas_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>) -> Result<impl IntoResponse, AppError> {
-    let res = list_admission_quotas(&pool, id).await.map_err(AppError::bad_request)?;
+async fn list_admission_quotas_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_admission_quotas(&pool, id)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(put, path="/api/v1/academic/admission-documents/{id}/verify", tag="Academic", params(("id"=i64, Path, description="Admission document ID")), request_body=VerifyDocumentRequest, responses((status=200, body=VerifyDocumentResponse), (status=404, body=ErrorResponse)))]
-async fn verify_admission_document_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(payload): Json<VerifyDocumentRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = verify_admission_document(&pool, id, &payload).await.map_err(AppError::not_found)?;
+async fn verify_admission_document_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(payload): Json<VerifyDocumentRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = verify_admission_document(&pool, id, &payload)
+        .await
+        .map_err(AppError::not_found)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/transfers", tag="Academic", params(YearStatusQuery), responses((status=200, body=Vec<TransferItem>)))]
-async fn list_transfers_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<YearStatusQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_transfers(&pool, q.academic_year_id, q.status.as_deref()).await.map_err(AppError::bad_request)?;
+async fn list_transfers_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<YearStatusQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_transfers(&pool, q.academic_year_id, q.status.as_deref())
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(put, path="/api/v1/academic/transfers/{id}/decision", tag="Academic", params(("id"=i64, Path, description="Transfer ID")), request_body=TransferDecisionRequest, responses((status=200, body=TransferItem), (status=404, body=ErrorResponse)))]
-async fn decide_transfer_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(payload): Json<TransferDecisionRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = decide_transfer(&pool, id, &payload).await.map_err(AppError::not_found)?;
+async fn decide_transfer_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(payload): Json<TransferDecisionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = decide_transfer(&pool, id, &payload)
+        .await
+        .map_err(AppError::not_found)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/teacher-vacancies", tag="Academic", params(YearStatusQuery), responses((status=200, body=Vec<TeacherVacancyItem>)))]
-async fn list_teacher_vacancies_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<YearStatusQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_teacher_vacancies(&pool, q.academic_year_id, q.status.as_deref()).await.map_err(AppError::bad_request)?;
+async fn list_teacher_vacancies_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<YearStatusQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_teacher_vacancies(&pool, q.academic_year_id, q.status.as_deref())
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/teacher-applications", tag="Academic", params(VacancyStatusQuery), responses((status=200, body=Vec<TeacherApplicationItem>)))]
-async fn list_teacher_applications_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<VacancyStatusQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_teacher_applications(&pool, q.vacancy_id, q.status.as_deref()).await.map_err(AppError::bad_request)?;
+async fn list_teacher_applications_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<VacancyStatusQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_teacher_applications(&pool, q.vacancy_id, q.status.as_deref())
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/academic-years", tag="Academic", responses((status=200, body=Vec<AcademicYearItem>)))]
-async fn list_academic_years_handler(State(pool): State<Pool<Postgres>>) -> Result<impl IntoResponse, AppError> {
-    let res = list_academic_years(&pool).await.map_err(AppError::bad_request)?;
+async fn list_academic_years_handler(
+    State(pool): State<Pool<Postgres>>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_academic_years(&pool)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/academic-years", tag="Academic", request_body=CreateAcademicYearRequest, responses((status=201, body=AcademicYearItem)))]
-async fn create_academic_year_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateAcademicYearRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_academic_year(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_academic_year_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateAcademicYearRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_academic_year(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/academic-terms", tag="Academic", params(YearQuery), responses((status=200, body=Vec<AcademicTermItem>)))]
-async fn list_academic_terms_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<YearQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_academic_terms(&pool, q.academic_year_id).await.map_err(AppError::bad_request)?;
+async fn list_academic_terms_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<YearQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_academic_terms(&pool, q.academic_year_id)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/academic-terms", tag="Academic", request_body=CreateAcademicTermRequest, responses((status=201, body=AcademicTermItem)))]
-async fn create_academic_term_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateAcademicTermRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_academic_term(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_academic_term_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateAcademicTermRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_academic_term(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/grade-levels", tag="Academic", responses((status=200, body=Vec<GradeLevelItem>)))]
-async fn list_grade_levels_handler(State(pool): State<Pool<Postgres>>) -> Result<impl IntoResponse, AppError> {
-    let res = list_grade_levels(&pool).await.map_err(AppError::bad_request)?;
+async fn list_grade_levels_handler(
+    State(pool): State<Pool<Postgres>>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_grade_levels(&pool)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/grade-levels", tag="Academic", request_body=CreateGradeLevelRequest, responses((status=201, body=GradeLevelItem)))]
-async fn create_grade_level_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateGradeLevelRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_grade_level(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_grade_level_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateGradeLevelRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_grade_level(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/subjects", tag="Academic", responses((status=200, body=Vec<SubjectItem>)))]
-async fn list_subjects_handler(State(pool): State<Pool<Postgres>>) -> Result<impl IntoResponse, AppError> {
+async fn list_subjects_handler(
+    State(pool): State<Pool<Postgres>>,
+) -> Result<impl IntoResponse, AppError> {
     let res = list_subjects(&pool).await.map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/subjects", tag="Academic", request_body=CreateSubjectRequest, responses((status=201, body=SubjectItem)))]
-async fn create_subject_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateSubjectRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_subject(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_subject_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateSubjectRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_subject(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/class-rooms", tag="Academic", params(YearQuery), responses((status=200, body=Vec<ClassRoomItem>)))]
-async fn list_class_rooms_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<YearQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_class_rooms(&pool, q.academic_year_id).await.map_err(AppError::bad_request)?;
+async fn list_class_rooms_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<YearQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_class_rooms(&pool, q.academic_year_id)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/class-rooms", tag="Academic", request_body=CreateClassRoomRequest, responses((status=201, body=ClassRoomItem)))]
-async fn create_class_room_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateClassRoomRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_class_room(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_class_room_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateClassRoomRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_class_room(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/class-rooms/availability", tag="Academic", params(AvailabilityQuery), responses((status=200, body=Vec<ClassRoomAvailabilityItem>)))]
-async fn get_classroom_availability_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<AvailabilityQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = get_classroom_availability(&pool, q.academic_year_id, q.grade_level_id).await.map_err(AppError::bad_request)?;
+async fn get_classroom_availability_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<AvailabilityQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = get_classroom_availability(&pool, q.academic_year_id, q.grade_level_id)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/teachers", tag="Academic", responses((status=200, body=Vec<TeacherItem>)))]
-async fn list_teachers_handler(State(pool): State<Pool<Postgres>>) -> Result<impl IntoResponse, AppError> {
+async fn list_teachers_handler(
+    State(pool): State<Pool<Postgres>>,
+) -> Result<impl IntoResponse, AppError> {
     let res = list_teachers(&pool).await.map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/teachers", tag="Academic", request_body=CreateTeacherRequest, responses((status=201, body=TeacherItem)))]
-async fn create_teacher_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateTeacherRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_teacher(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_teacher_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateTeacherRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_teacher(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/teaching-assignments", tag="Academic", params(YearQuery), responses((status=200, body=Vec<TeachingAssignmentItem>)))]
-async fn list_teaching_assignments_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<YearQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_teaching_assignments(&pool, q.academic_year_id).await.map_err(AppError::bad_request)?;
+async fn list_teaching_assignments_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<YearQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_teaching_assignments(&pool, q.academic_year_id)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/teaching-assignments", tag="Academic", request_body=CreateTeachingAssignmentRequest, responses((status=201, body=TeachingAssignmentItem)))]
-async fn create_teaching_assignment_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateTeachingAssignmentRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_teaching_assignment(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_teaching_assignment_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateTeachingAssignmentRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_teaching_assignment(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/class-rooms/auto-assign", tag="Academic", request_body=AutoAssignClassesRequest, responses((status=200, body=AutoAssignClassesResponse), (status=400, body=ErrorResponse)))]
-async fn auto_assign_classes_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<AutoAssignClassesRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = auto_assign_classes(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn auto_assign_classes_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<AutoAssignClassesRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = auto_assign_classes(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/academic-years/{id}/rollover", tag="Academic", params(("id"=i64, Path, description="Source academic year ID")), request_body=AcademicYearRolloverRequest, responses((status=200, body=AcademicYearRolloverResponse)))]
-async fn rollover_academic_year_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(payload): Json<AcademicYearRolloverRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = rollover_academic_year(&pool, id, &payload).await.map_err(AppError::bad_request)?;
+async fn rollover_academic_year_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(payload): Json<AcademicYearRolloverRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = rollover_academic_year(&pool, id, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(get, path="/api/v1/academic/grade-components", tag="Academic", params(GradeComponentQuery), responses((status=200, body=Vec<GradeComponentItem>)))]
-async fn list_grade_components_handler(State(pool): State<Pool<Postgres>>, Query(q): Query<GradeComponentQuery>) -> Result<impl IntoResponse, AppError> {
-    let res = list_grade_components(&pool, q.academic_term_id, q.teaching_assignment_id).await.map_err(AppError::bad_request)?;
+async fn list_grade_components_handler(
+    State(pool): State<Pool<Postgres>>,
+    Query(q): Query<GradeComponentQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = list_grade_components(&pool, q.academic_term_id, q.teaching_assignment_id)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/grade-components", tag="Academic", request_body=CreateGradeComponentRequest, responses((status=201, body=GradeComponentItem)))]
-async fn create_grade_component_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CreateGradeComponentRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = create_grade_component(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn create_grade_component_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CreateGradeComponentRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = create_grade_component(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/student-grades", tag="Academic", request_body=UpsertStudentGradeRequest, responses((status=200, body=StudentGradeItem)))]
-async fn upsert_student_grade_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<UpsertStudentGradeRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = upsert_student_grade(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn upsert_student_grade_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<UpsertStudentGradeRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = upsert_student_grade(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/subject-summaries/calculate", tag="Academic", request_body=CalculateSubjectSummariesRequest, responses((status=200, body=CalculateCountResponse)))]
-async fn calculate_subject_summaries_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CalculateSubjectSummariesRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = calculate_subject_summaries(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn calculate_subject_summaries_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CalculateSubjectSummariesRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = calculate_subject_summaries(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
 
 #[utoipa::path(put, path="/api/v1/academic/reports/{id}/attendance", tag="Academic", params(("id"=i64, Path, description="Term report ID")), request_body=UpdateReportAttendanceRequest, responses((status=200, body=MessageResponse), (status=404, body=ErrorResponse)))]
-async fn update_report_attendance_handler(State(pool): State<Pool<Postgres>>, Path(id): Path<i64>, Json(payload): Json<UpdateReportAttendanceRequest>) -> Result<impl IntoResponse, AppError> {
-    update_report_attendance(&pool, id, &payload).await.map_err(AppError::not_found)?;
-    Ok((StatusCode::OK, Json(MessageResponse { message: "Report attendance updated".to_string() })))
+async fn update_report_attendance_handler(
+    State(pool): State<Pool<Postgres>>,
+    Path(id): Path<i64>,
+    Json(payload): Json<UpdateReportAttendanceRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    update_report_attendance(&pool, id, &payload)
+        .await
+        .map_err(AppError::not_found)?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Report attendance updated".to_string(),
+        }),
+    ))
 }
 
 #[utoipa::path(post, path="/api/v1/academic/reports/calculate", tag="Academic", request_body=CalculateTermReportsRequest, responses((status=200, body=CalculateCountResponse)))]
-async fn calculate_term_reports_handler(State(pool): State<Pool<Postgres>>, Json(payload): Json<CalculateTermReportsRequest>) -> Result<impl IntoResponse, AppError> {
-    let res = calculate_term_reports(&pool, &payload).await.map_err(AppError::bad_request)?;
+async fn calculate_term_reports_handler(
+    State(pool): State<Pool<Postgres>>,
+    Json(payload): Json<CalculateTermReportsRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    let res = calculate_term_reports(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }

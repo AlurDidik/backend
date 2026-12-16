@@ -3,7 +3,6 @@
 /// - Session listing & per-session revocation
 /// - Verification token resend
 /// - Admin IAM (users, roles, permissions, audit logs)
-
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::types::chrono::Utc;
@@ -195,7 +194,13 @@ pub async fn resend_verification_token(
     let channel = req
         .channel
         .as_deref()
-        .unwrap_or_else(|| if user.email.is_some() { "EMAIL" } else { "WHATSAPP" })
+        .unwrap_or_else(|| {
+            if user.email.is_some() {
+                "EMAIL"
+            } else {
+                "WHATSAPP"
+            }
+        })
         .to_string();
     let target = user
         .email

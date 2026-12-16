@@ -5,7 +5,6 @@
 /// - `APP_NAME`: application folder name (default: `alurdidik`)
 /// - `LOG_PATH`: full `<root>/<app_name>` override (e.g. `/var/log/alurdidik` -> `/var/log/alurdidik/YYYY/MM/YYYY-MM-DD.log`)
 /// - `RUST_LOG`: log level filter (default: `info,backend=debug,sqlx=warn`)
-
 use axum::{extract::Request, middleware::Next, response::Response};
 use log::{Level, Metadata, Record};
 use sqlx::types::chrono::{Local, NaiveDate};
@@ -18,7 +17,7 @@ use std::{
 };
 use tracing::{info, warn};
 use tracing_appender::non_blocking::WorkerGuard;
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt, EnvFilter};
+use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LogTarget {
@@ -106,10 +105,7 @@ fn open_dated_log_file(target: &LogTarget, date: NaiveDate) -> io::Result<File> 
     if let Some(parent) = full_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(full_path)
+    OpenOptions::new().create(true).append(true).open(full_path)
 }
 
 /// Initialize dual-layer tracing (stdout + non-blocking date-partitioned file writer).
@@ -193,11 +189,21 @@ impl log::Log for TracingLogBridge {
         let target = record.target();
         let message = record.args().to_string();
         match record.level() {
-            Level::Error => tracing::error!(target = %target, log_source = "log_facade", "{}", message),
-            Level::Warn => tracing::warn!(target = %target, log_source = "log_facade", "{}", message),
-            Level::Info => tracing::info!(target = %target, log_source = "log_facade", "{}", message),
-            Level::Debug => tracing::debug!(target = %target, log_source = "log_facade", "{}", message),
-            Level::Trace => tracing::trace!(target = %target, log_source = "log_facade", "{}", message),
+            Level::Error => {
+                tracing::error!(target = %target, log_source = "log_facade", "{}", message)
+            }
+            Level::Warn => {
+                tracing::warn!(target = %target, log_source = "log_facade", "{}", message)
+            }
+            Level::Info => {
+                tracing::info!(target = %target, log_source = "log_facade", "{}", message)
+            }
+            Level::Debug => {
+                tracing::debug!(target = %target, log_source = "log_facade", "{}", message)
+            }
+            Level::Trace => {
+                tracing::trace!(target = %target, log_source = "log_facade", "{}", message)
+            }
         }
     }
 

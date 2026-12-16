@@ -1,9 +1,8 @@
 /// Academic Service for academic_schema
 /// Handles PPDB, students, teachers, grades, reports, and academic operations
-
 use serde::{Deserialize, Serialize};
-use utoipa::ToSchema;
 use sqlx::{Pool, Postgres};
+use utoipa::ToSchema;
 use uuid::Uuid;
 
 /// Request body for student registration (PPDB)
@@ -41,17 +40,24 @@ pub async fn create_admission(
     data: &RegisterAdmission,
     applicant_user_id: i64,
 ) -> Result<AdmissionResponse, String> {
-    let mut tx = pool.begin().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
 
     // Duplicate guard (same year + name + birth date, active statuses).
     let duplicate = sqlx::query_scalar::<_, i64>(
         "SELECT id FROM academic_schema.admissions
          WHERE academic_year_id = $1 AND LOWER(full_name) = LOWER($2) AND birth_date = $3::date
            AND status NOT IN ('REJECTED','CANCELLED','EXPIRED')
-         LIMIT 1")
-        .bind(data.academic_year_id).bind(&data.full_name).bind(&data.birth_date)
-        .fetch_optional(&mut *tx).await
-        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+         LIMIT 1",
+    )
+    .bind(data.academic_year_id)
+    .bind(&data.full_name)
+    .bind(&data.birth_date)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
     if duplicate.is_some() {
         return Err(crate::tr!("academic.admission_duplicate"));
     }
@@ -63,10 +69,13 @@ pub async fn create_admission(
                 SELECT 1 FROM academic_schema.admission_periods
                 WHERE id=$1 AND academic_year_id=$2 AND is_active=TRUE
                   AND NOW() BETWEEN registration_start_at AND registration_end_at
-            )")
-            .bind(period_id).bind(data.academic_year_id)
-            .fetch_one(&mut *tx).await
-            .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+            )",
+        )
+        .bind(period_id)
+        .bind(data.academic_year_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
         if !period_ok {
             return Err(crate::tr!("academic.admission_period_closed"));
         }
@@ -125,7 +134,9 @@ pub async fn create_admission(
         .bind(result.id).bind(applicant_user_id).execute(&mut *tx).await
         .map_err(|e| crate::tr!("academic.failed_create_admission", error = e.to_string()))?;
 
-    tx.commit().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
 
     Ok(AdmissionResponse {
         admission_id: result.id,
@@ -158,7 +169,10 @@ pub async fn enroll_student(
     pool: &Pool<Postgres>,
     data: &EnrollStudent,
 ) -> Result<EnrollmentResponse, String> {
-    let mut tx = pool.begin().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
 
     let admission = sqlx::query_as::<_, AdmissionStatusRow>(
         "SELECT id, status FROM academic_schema.admissions WHERE id = $1 FOR UPDATE",
@@ -186,7 +200,9 @@ pub async fn enroll_student(
         sqlx::query("INSERT INTO academic_schema.admission_status_history (admission_id, from_status, to_status, reason, actor_user_id) VALUES ($1,'ACCEPTED','EXPIRED','Enrollment deadline passed',$2)")
             .bind(data.admission_id).bind(data.actor_user_id).execute(&mut *tx).await
             .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
-        tx.commit().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+        tx.commit()
+            .await
+            .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
         return Err(crate::tr!("academic.admission_enrollment_deadline_passed"));
     }
 
@@ -259,11 +275,17 @@ pub async fn enroll_student(
          FROM academic_schema.admissions a
          JOIN auth_schema.roles r ON r.code = 'STUDENT'
          WHERE a.id = $1 AND a.applicant_user_id IS NOT NULL
-         ON CONFLICT (user_id, role_id) DO NOTHING")
-        .bind(data.admission_id).bind(data.actor_user_id).execute(&mut *tx).await
-        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+         ON CONFLICT (user_id, role_id) DO NOTHING",
+    )
+    .bind(data.admission_id)
+    .bind(data.actor_user_id)
+    .execute(&mut *tx)
+    .await
+    .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
 
-    tx.commit().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    tx.commit()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
 
     Ok(EnrollmentResponse {
         enrollment_id: class_enrollment.id,
@@ -421,7 +443,7 @@ pub struct CreateAdmissionPeriodRequest {
     pub academic_year_id: i64,
     pub name: String,
     pub grade_level_id: Option<i32>,
-    pub admission_type: String, // PPDB | TRANSFER
+    pub admission_type: String,        // PPDB | TRANSFER
     pub registration_start_at: String, // RFC3339
     pub registration_end_at: String,
     pub verification_end_at: Option<String>,
@@ -438,7 +460,10 @@ pub struct AdmissionPeriodResponse {
     pub is_active: bool,
 }
 
-pub async fn create_admission_period(pool: &Pool<Postgres>, req: &CreateAdmissionPeriodRequest) -> Result<AdmissionPeriodResponse, String> {
+pub async fn create_admission_period(
+    pool: &Pool<Postgres>,
+    req: &CreateAdmissionPeriodRequest,
+) -> Result<AdmissionPeriodResponse, String> {
     let row = sqlx::query_as::<_, (i64, String, String, bool)>(
         "INSERT INTO academic_schema.admission_periods
         (academic_year_id, name, grade_level_id, admission_type, registration_start_at, registration_end_at, verification_end_at, announcement_at, enrollment_deadline_at, created_by, updated_by)
@@ -450,7 +475,12 @@ pub async fn create_admission_period(pool: &Pool<Postgres>, req: &CreateAdmissio
         .bind(req.actor_user_id)
         .fetch_one(pool).await
         .map_err(|e| crate::tr!("academic.failed_create_admission_period", error = e.to_string()))?;
-    Ok(AdmissionPeriodResponse { id: row.0, name: row.1, admission_type: row.2, is_active: row.3 })
+    Ok(AdmissionPeriodResponse {
+        id: row.0,
+        name: row.1,
+        admission_type: row.2,
+        is_active: row.3,
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -471,7 +501,10 @@ pub struct AdmissionQuotaResponse {
     pub quota_used: i32,
 }
 
-pub async fn upsert_admission_quota(pool: &Pool<Postgres>, req: &UpsertAdmissionQuotaRequest) -> Result<AdmissionQuotaResponse, String> {
+pub async fn upsert_admission_quota(
+    pool: &Pool<Postgres>,
+    req: &UpsertAdmissionQuotaRequest,
+) -> Result<AdmissionQuotaResponse, String> {
     let row = sqlx::query_as::<_, (i64,i64,String,i32,i32)>(
         "INSERT INTO academic_schema.admission_quotas (admission_period_id, track, grade_level_id, quota_total, created_by, updated_by)
          VALUES ($1,$2,$3,$4,$5,$5)
@@ -481,7 +514,13 @@ pub async fn upsert_admission_quota(pool: &Pool<Postgres>, req: &UpsertAdmission
         .bind(req.admission_period_id).bind(&req.track).bind(req.grade_level_id).bind(req.quota_total).bind(req.actor_user_id)
         .fetch_one(pool).await
         .map_err(|e| crate::tr!("academic.failed_upsert_admission_quota", error = e.to_string()))?;
-    Ok(AdmissionQuotaResponse { id: row.0, admission_period_id: row.1, track: row.2, quota_total: row.3, quota_used: row.4 })
+    Ok(AdmissionQuotaResponse {
+        id: row.0,
+        admission_period_id: row.1,
+        track: row.2,
+        quota_total: row.3,
+        quota_used: row.4,
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -492,12 +531,23 @@ pub struct AdmissionDecisionRequest {
     pub enrollment_deadline_at: Option<String>,
 }
 
-pub async fn decide_admission(pool: &Pool<Postgres>, admission_id: i64, req: &AdmissionDecisionRequest) -> Result<AdmissionResponse, String> {
-    let mut tx = pool.begin().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
-    let current = sqlx::query_as::<_, AdmissionStatusRow>("SELECT id, status FROM academic_schema.admissions WHERE id = $1 FOR UPDATE")
-        .bind(admission_id).fetch_optional(&mut *tx).await
-        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?
-        .ok_or_else(|| crate::tr!("academic.admission_not_found"))?;
+pub async fn decide_admission(
+    pool: &Pool<Postgres>,
+    admission_id: i64,
+    req: &AdmissionDecisionRequest,
+) -> Result<AdmissionResponse, String> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    let current = sqlx::query_as::<_, AdmissionStatusRow>(
+        "SELECT id, status FROM academic_schema.admissions WHERE id = $1 FOR UPDATE",
+    )
+    .bind(admission_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("academic.admission_not_found"))?;
 
     let row = sqlx::query_as::<_, AdmissionRow>(
         "UPDATE academic_schema.admissions
@@ -515,8 +565,14 @@ pub async fn decide_admission(pool: &Pool<Postgres>, admission_id: i64, req: &Ad
         .execute(&mut *tx).await
         .map_err(|e| crate::tr!("academic.failed_update_admission_status", error = e.to_string()))?;
 
-    tx.commit().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
-    Ok(AdmissionResponse { admission_id: row.id, registration_number: row.registration_number, status: row.status })
+    tx.commit()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    Ok(AdmissionResponse {
+        admission_id: row.id,
+        registration_number: row.registration_number,
+        status: row.status,
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -528,16 +584,25 @@ pub struct AdmissionDocumentRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct AdmissionDocumentResponse { pub id: i64, pub verification_status: String }
+pub struct AdmissionDocumentResponse {
+    pub id: i64,
+    pub verification_status: String,
+}
 
-pub async fn add_admission_document(pool: &Pool<Postgres>, req: &AdmissionDocumentRequest) -> Result<AdmissionDocumentResponse, String> {
+pub async fn add_admission_document(
+    pool: &Pool<Postgres>,
+    req: &AdmissionDocumentRequest,
+) -> Result<AdmissionDocumentResponse, String> {
     let row = sqlx::query_as::<_, (i64, String)>(
         "INSERT INTO academic_schema.admission_documents (admission_id, document_type, file_url, created_by, updated_by)
          VALUES ($1,$2,$3,$4,$4) RETURNING id, verification_status")
         .bind(req.admission_id).bind(&req.document_type).bind(&req.file_url).bind(req.actor_user_id)
         .fetch_one(pool).await
         .map_err(|e| crate::tr!("academic.failed_add_admission_document", error = e.to_string()))?;
-    Ok(AdmissionDocumentResponse { id: row.0, verification_status: row.1 })
+    Ok(AdmissionDocumentResponse {
+        id: row.0,
+        verification_status: row.1,
+    })
 }
 
 // -----------------------------------------------------------------------------
@@ -559,9 +624,15 @@ pub struct CreateTransferRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct TransferResponse { pub id: i64, pub status: String }
+pub struct TransferResponse {
+    pub id: i64,
+    pub status: String,
+}
 
-pub async fn create_transfer(pool: &Pool<Postgres>, req: &CreateTransferRequest) -> Result<TransferResponse, String> {
+pub async fn create_transfer(
+    pool: &Pool<Postgres>,
+    req: &CreateTransferRequest,
+) -> Result<TransferResponse, String> {
     let row = sqlx::query_as::<_, (i64, String)>(
         "INSERT INTO academic_schema.student_transfers
          (admission_id, origin_school_name, origin_nisn, transfer_date, target_academic_year_id, target_academic_term_id, target_grade_level_id, target_class_room_id, notes, created_by, updated_by)
@@ -571,7 +642,10 @@ pub async fn create_transfer(pool: &Pool<Postgres>, req: &CreateTransferRequest)
         .bind(&req.notes).bind(req.actor_user_id)
         .fetch_one(pool).await
         .map_err(|e| crate::tr!("academic.failed_create_transfer", error = e.to_string()))?;
-    Ok(TransferResponse { id: row.0, status: row.1 })
+    Ok(TransferResponse {
+        id: row.0,
+        status: row.1,
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -585,7 +659,10 @@ pub struct TransferGradeConversionRequest {
     pub actor_user_id: Option<i64>,
 }
 
-pub async fn add_transfer_grade_conversion(pool: &Pool<Postgres>, req: &TransferGradeConversionRequest) -> Result<i64, String> {
+pub async fn add_transfer_grade_conversion(
+    pool: &Pool<Postgres>,
+    req: &TransferGradeConversionRequest,
+) -> Result<i64, String> {
     let row = sqlx::query_as::<_, (i64,)>(
         "INSERT INTO academic_schema.transfer_grade_conversions
          (transfer_id, subject_id, source_score, converted_score, source_term_name, notes, created_by, updated_by)
@@ -616,16 +693,25 @@ pub struct CreateTeacherVacancyRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct TeacherVacancyResponse { pub id: i64, pub status: String }
+pub struct TeacherVacancyResponse {
+    pub id: i64,
+    pub status: String,
+}
 
-pub async fn create_teacher_vacancy(pool: &Pool<Postgres>, req: &CreateTeacherVacancyRequest) -> Result<TeacherVacancyResponse, String> {
+pub async fn create_teacher_vacancy(
+    pool: &Pool<Postgres>,
+    req: &CreateTeacherVacancyRequest,
+) -> Result<TeacherVacancyResponse, String> {
     let row = sqlx::query_as::<_, (i64,String)>(
         "INSERT INTO academic_schema.teacher_vacancies (academic_year_id, subject_id, grade_level_id, position_title, employment_type, quota, status, opened_at, created_by, updated_by)
          VALUES ($1,$2,$3,$4,$5,$6,'OPEN',NOW(),$7,$7) RETURNING id,status")
         .bind(req.academic_year_id).bind(req.subject_id).bind(req.grade_level_id).bind(&req.position_title).bind(&req.employment_type).bind(req.quota).bind(req.actor_user_id)
         .fetch_one(pool).await
         .map_err(|e| crate::tr!("academic.failed_create_teacher_vacancy", error = e.to_string()))?;
-    Ok(TeacherVacancyResponse { id: row.0, status: row.1 })
+    Ok(TeacherVacancyResponse {
+        id: row.0,
+        status: row.1,
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -644,9 +730,15 @@ pub struct CreateTeacherApplicationRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
-pub struct TeacherApplicationResponse { pub id: i64, pub status: String }
+pub struct TeacherApplicationResponse {
+    pub id: i64,
+    pub status: String,
+}
 
-pub async fn create_teacher_application(pool: &Pool<Postgres>, req: &CreateTeacherApplicationRequest) -> Result<TeacherApplicationResponse, String> {
+pub async fn create_teacher_application(
+    pool: &Pool<Postgres>,
+    req: &CreateTeacherApplicationRequest,
+) -> Result<TeacherApplicationResponse, String> {
     let row = sqlx::query_as::<_, (i64,String)>(
         "INSERT INTO academic_schema.teacher_applications
          (vacancy_id, applicant_user_id, full_name, email, phone, nip, nuptk, education_level, major, years_experience, created_by, updated_by)
@@ -655,7 +747,10 @@ pub async fn create_teacher_application(pool: &Pool<Postgres>, req: &CreateTeach
         .bind(&req.nip).bind(&req.nuptk).bind(&req.education_level).bind(&req.major).bind(req.years_experience).bind(req.actor_user_id)
         .fetch_one(pool).await
         .map_err(|e| crate::tr!("academic.failed_create_teacher_application", error = e.to_string()))?;
-    Ok(TeacherApplicationResponse { id: row.0, status: row.1 })
+    Ok(TeacherApplicationResponse {
+        id: row.0,
+        status: row.1,
+    })
 }
 
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
@@ -665,12 +760,23 @@ pub struct TeacherApplicationDecisionRequest {
     pub actor_user_id: Option<i64>,
 }
 
-pub async fn decide_teacher_application(pool: &Pool<Postgres>, app_id: i64, req: &TeacherApplicationDecisionRequest) -> Result<TeacherApplicationResponse, String> {
-    let mut tx = pool.begin().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
-    let current = sqlx::query_as::<_, (String,)>("SELECT status FROM academic_schema.teacher_applications WHERE id=$1 FOR UPDATE")
-        .bind(app_id).fetch_optional(&mut *tx).await
-        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?
-        .ok_or_else(|| crate::tr!("academic.teacher_application_not_found"))?;
+pub async fn decide_teacher_application(
+    pool: &Pool<Postgres>,
+    app_id: i64,
+    req: &TeacherApplicationDecisionRequest,
+) -> Result<TeacherApplicationResponse, String> {
+    let mut tx = pool
+        .begin()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    let current = sqlx::query_as::<_, (String,)>(
+        "SELECT status FROM academic_schema.teacher_applications WHERE id=$1 FOR UPDATE",
+    )
+    .bind(app_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?
+    .ok_or_else(|| crate::tr!("academic.teacher_application_not_found"))?;
     let row = sqlx::query_as::<_, (i64,String)>(
         "UPDATE academic_schema.teacher_applications SET status=$2, notes=COALESCE($3, notes), decided_by=$4, decided_at=NOW(), updated_by=$4, updated_at=NOW() WHERE id=$1 RETURNING id,status")
         .bind(app_id).bind(&req.status).bind(&req.reason).bind(req.actor_user_id)
@@ -680,10 +786,14 @@ pub async fn decide_teacher_application(pool: &Pool<Postgres>, app_id: i64, req:
         .bind(app_id).bind(current.0).bind(&req.status).bind(&req.reason).bind(req.actor_user_id)
         .execute(&mut *tx).await
         .map_err(|e| crate::tr!("academic.failed_update_teacher_application", error = e.to_string()))?;
-    tx.commit().await.map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
-    Ok(TeacherApplicationResponse { id: row.0, status: row.1 })
+    tx.commit()
+        .await
+        .map_err(|e| crate::tr!("academic.query_error", error = e.to_string()))?;
+    Ok(TeacherApplicationResponse {
+        id: row.0,
+        status: row.1,
+    })
 }
-
 
 #[derive(sqlx::FromRow)]
 struct AdmissionRow {

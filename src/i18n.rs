@@ -50,7 +50,9 @@ pub async fn scope_request_context<F>(locale: String, trace_id: String, fut: F) 
 where
     F: std::future::Future,
 {
-    REQUEST_LOCALE.scope(locale, REQUEST_TRACE_ID.scope(trace_id, fut)).await
+    REQUEST_LOCALE
+        .scope(locale, REQUEST_TRACE_ID.scope(trace_id, fut))
+        .await
 }
 
 /// Translate a key using the current request locale.

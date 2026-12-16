@@ -1,11 +1,11 @@
 use axum::{
-    body::{to_bytes, Body},
+    Json, Router,
+    body::{Body, to_bytes},
     extract::{Extension, Path, Query, State},
-    http::{header, HeaderMap, Request, StatusCode},
+    http::{HeaderMap, Request, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post},
-    Json, Router,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -15,19 +15,18 @@ use utoipa_swagger_ui::SwaggerUi;
 use uuid::Uuid;
 
 use crate::auth::{
-    assign_role, assign_role_menus, change_password, confirm_password_reset, get_menus_for_roles_db,
-    get_user_permissions, login, logout_user, refresh_session, register_user,
-    request_password_reset, upsert_menu, verify_access_token, verify_account,
     AssignRoleMenusRequest, JwtClaims, LoginRequest, LoginResponse, MenuItem,
     PasswordResetTokenResponse, RegisterRequest, RegisterResponse, UpsertMenuRequest,
-    UserMenusResponse,
+    UserMenusResponse, assign_role, assign_role_menus, change_password, confirm_password_reset,
+    get_menus_for_roles_db, get_user_permissions, login, logout_user, refresh_session,
+    register_user, request_password_reset, upsert_menu, verify_access_token, verify_account,
 };
 use crate::auth_ops::{
-    assign_role_permissions, get_me, list_audit_logs, list_permissions, list_roles,
-    list_user_sessions, list_users, resend_verification_token, revoke_user_session,
-    soft_delete_user, update_user_status, AdminUserItem, AssignRolePermissionsRequest,
-    AuditLogItem, MeResponse, PermissionItem, ResendVerificationRequest,
-    ResendVerificationResponse, RoleItem, UpdateUserStatusRequest, UserSessionItem,
+    AdminUserItem, AssignRolePermissionsRequest, AuditLogItem, MeResponse, PermissionItem,
+    ResendVerificationRequest, ResendVerificationResponse, RoleItem, UpdateUserStatusRequest,
+    UserSessionItem, assign_role_permissions, get_me, list_audit_logs, list_permissions,
+    list_roles, list_user_sessions, list_users, resend_verification_token, revoke_user_session,
+    soft_delete_user, update_user_status,
 };
 use crate::errors::{AppError, AppErrorSchema};
 use crate::routes::{ErrorResponse, MessageResponse};
@@ -164,14 +163,20 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
     let public_password_validated = Router::new()
         .route("/register", post(register_handler))
         .route("/login", post(login_handler))
-        .route("/password-reset/confirm", post(password_reset_confirm_handler))
+        .route(
+            "/password-reset/confirm",
+            post(password_reset_confirm_handler),
+        )
         .route_layer(middleware::from_fn(password_validation_middleware));
 
     let public = Router::new()
         .route("/verify", post(verify_handler))
         .route("/verify/resend", post(resend_verification_handler))
         .route("/refresh", post(refresh_handler))
-        .route("/password-reset/request", post(password_reset_request_handler));
+        .route(
+            "/password-reset/request",
+            post(password_reset_request_handler),
+        );
 
     let protected_password_validated = Router::new()
         .route("/change-password", post(change_password_handler))
@@ -183,7 +188,10 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
         .route("/logout", post(logout_handler))
         .route("/sessions", get(list_sessions_handler))
         .route("/sessions/{id}", delete(revoke_session_handler))
-        .route("/menus", get(get_my_menus_handler).post(upsert_menu_handler))
+        .route(
+            "/menus",
+            get(get_my_menus_handler).post(upsert_menu_handler),
+        )
         .route("/roles/menus", post(assign_role_menus_handler))
         .route("/roles/assign", post(assign_role_handler))
         .route("/users", get(list_users_handler))
@@ -192,7 +200,10 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
         .route("/users/{id}/permissions", get(get_user_permissions_handler))
         .route("/roles", get(list_roles_handler))
         .route("/permissions", get(list_permissions_handler))
-        .route("/roles/{id}/permissions", post(assign_role_permissions_handler))
+        .route(
+            "/roles/{id}/permissions",
+            post(assign_role_permissions_handler),
+        )
         .route("/audit-logs", get(list_audit_logs_handler))
         .route_layer(middleware::from_fn(jwt_auth_middleware));
 
@@ -203,8 +214,7 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
 }
 
 pub fn auth_swagger() -> SwaggerUi {
-    SwaggerUi::new("/api/v1/auth/docs")
-        .url("/api/v1/auth/openapi.json", AuthApiDoc::openapi())
+    SwaggerUi::new("/api/v1/auth/docs").url("/api/v1/auth/openapi.json", AuthApiDoc::openapi())
 }
 
 fn validate_password_strength(password: &str, field_name: &str) -> Result<(), AppError> {
@@ -252,43 +262,55 @@ async fn password_validation_middleware(
         let value: Value = serde_json::from_slice(&bytes)
             .map_err(|_| AppError::bad_request("validation.invalid_json"))?;
 
-        match path.as_str() {
-            "/register" | "/login" => {
-                if let Some(password) = value.get("password").and_then(Value::as_str) {
-                    validate_password_strength(password, "password")?;
-                } else {
-                    return Err(AppError::bad_request(crate::tr!("validation.missing_field", field = "password")));
-                }
+        // Match by suffix so this works both for nested routers and direct mounts.
+        if path.ends_with("/register") || path.ends_with("/login") {
+            if let Some(password) = value.get("password").and_then(Value::as_str) {
+                validate_password_strength(password, "password")?;
+            } else {
+                return Err(AppError::bad_request(crate::tr!(
+                    "validation.missing_field",
+                    field = "password"
+                )));
             }
-            "/change-password" => {
-                let current = value
-                    .get("current_password")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| AppError::bad_request(crate::tr!("validation.missing_field", field = "current_password")))?;
-                let new_password = value
-                    .get("new_password")
-                    .and_then(Value::as_str)
-                    .ok_or_else(|| AppError::bad_request(crate::tr!("validation.missing_field", field = "new_password")))?;
-                validate_password_strength(current, "current_password")?;
+        } else if path.ends_with("/change-password") {
+            let current = value
+                .get("current_password")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    AppError::bad_request(crate::tr!(
+                        "validation.missing_field",
+                        field = "current_password"
+                    ))
+                })?;
+            let new_password = value
+                .get("new_password")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    AppError::bad_request(crate::tr!(
+                        "validation.missing_field",
+                        field = "new_password"
+                    ))
+                })?;
+            validate_password_strength(current, "current_password")?;
+            validate_password_strength(new_password, "new_password")?;
+            if current == new_password {
+                return Err(AppError::validation_with_details(
+                    crate::tr!("validation.invalid_password"),
+                    vec![crate::routes::ErrorDetail {
+                        field: "new_password".to_string(),
+                        issue: crate::tr!("validation.password_must_differ"),
+                    }],
+                ));
+            }
+        } else if path.ends_with("/password-reset/confirm") {
+            if let Some(new_password) = value.get("new_password").and_then(Value::as_str) {
                 validate_password_strength(new_password, "new_password")?;
-                if current == new_password {
-                    return Err(AppError::validation_with_details(
-                        crate::tr!("validation.invalid_password"),
-                        vec![crate::routes::ErrorDetail {
-                            field: "new_password".to_string(),
-                            issue: crate::tr!("validation.password_must_differ"),
-                        }],
-                    ));
-                }
+            } else {
+                return Err(AppError::bad_request(crate::tr!(
+                    "validation.missing_field",
+                    field = "new_password"
+                )));
             }
-            "/password-reset/confirm" => {
-                if let Some(new_password) = value.get("new_password").and_then(Value::as_str) {
-                    validate_password_strength(new_password, "new_password")?;
-                } else {
-                    return Err(AppError::bad_request(crate::tr!("validation.missing_field", field = "new_password")));
-                }
-            }
-            _ => {}
         }
     }
 
@@ -374,7 +396,11 @@ async fn verify_handler(
     headers: HeaderMap,
     Json(payload): Json<VerifyAccountRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
+    let (ip, ua) = extract_client_context(
+        &headers,
+        payload.ip_address.as_deref(),
+        payload.user_agent.as_deref(),
+    );
     verify_account(&pool, &payload.token, ip.as_deref(), ua.as_deref()).await?;
     Ok((
         StatusCode::OK,
@@ -405,8 +431,19 @@ async fn login_handler(
     headers: HeaderMap,
     Json(payload): Json<LoginRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
-    let res = login(&pool, &payload.identifier, &payload.password, ip.as_deref(), ua.as_deref()).await?;
+    let (ip, ua) = extract_client_context(
+        &headers,
+        payload.ip_address.as_deref(),
+        payload.user_agent.as_deref(),
+    );
+    let res = login(
+        &pool,
+        &payload.identifier,
+        &payload.password,
+        ip.as_deref(),
+        ua.as_deref(),
+    )
+    .await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
@@ -427,7 +464,11 @@ async fn refresh_handler(
     headers: HeaderMap,
     Json(payload): Json<RefreshSessionRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
+    let (ip, ua) = extract_client_context(
+        &headers,
+        payload.ip_address.as_deref(),
+        payload.user_agent.as_deref(),
+    );
     let res = refresh_session(&pool, &payload.refresh_token, ip.as_deref(), ua.as_deref()).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
@@ -449,18 +490,16 @@ async fn logout_handler(
     Extension(claims): Extension<JwtClaims>,
     Json(_payload): Json<LogoutRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    match logout_user(&pool, claims.sub).await {
-        Ok(()) => {
-            Ok((
-                StatusCode::OK,
-                Json(MessageResponse {
-                    message: crate::tr!("auth.logged_out_success"),
-                }),
-            )
-                .into_response())
-        }
-        Err(err) => Err(AppError::bad_request(err)),
-    }
+    logout_user(&pool, claims.sub)
+        .await
+        .map_err(AppError::from)?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: crate::tr!("auth.logged_out_success"),
+        }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(
@@ -482,25 +521,22 @@ async fn change_password_handler(
     Extension(claims): Extension<JwtClaims>,
     Json(payload): Json<ChangePasswordRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    match change_password(
+    change_password(
         &pool,
         claims.sub,
         &payload.current_password,
         &payload.new_password,
     )
     .await
-    {
-        Ok(()) => {
-            Ok((
-                StatusCode::OK,
-                Json(MessageResponse {
-                    message: crate::tr!("auth.password_changed_success"),
-                }),
-            )
-                .into_response())
-        }
-        Err(err) => Err(AppError::bad_request(err)),
-    }
+    .map_err(AppError::from)?;
+
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: crate::tr!("auth.password_changed_success"),
+        }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(
@@ -520,7 +556,11 @@ async fn password_reset_request_handler(
     headers: HeaderMap,
     Json(payload): Json<PasswordResetRequestBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
+    let (ip, ua) = extract_client_context(
+        &headers,
+        payload.ip_address.as_deref(),
+        payload.user_agent.as_deref(),
+    );
     let res = request_password_reset(
         &pool,
         &payload.identifier,
@@ -550,8 +590,12 @@ async fn password_reset_confirm_handler(
     headers: HeaderMap,
     Json(payload): Json<PasswordResetConfirmBody>,
 ) -> Result<impl IntoResponse, AppError> {
-    let (ip, ua) = extract_client_context(&headers, payload.ip_address.as_deref(), payload.user_agent.as_deref());
-    match confirm_password_reset(
+    let (ip, ua) = extract_client_context(
+        &headers,
+        payload.ip_address.as_deref(),
+        payload.user_agent.as_deref(),
+    );
+    confirm_password_reset(
         &pool,
         &payload.token,
         &payload.new_password,
@@ -559,18 +603,15 @@ async fn password_reset_confirm_handler(
         ua.as_deref(),
     )
     .await
-    {
-        Ok(()) => {
-            Ok((
-                StatusCode::OK,
-                Json(MessageResponse {
-                    message: crate::tr!("auth.password_reset_success"),
-                }),
-            )
-                .into_response())
-        }
-        Err(err) => Err(AppError::bad_request(err)),
-    }
+    .map_err(AppError::from)?;
+
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: crate::tr!("auth.password_reset_success"),
+        }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(
@@ -593,15 +634,13 @@ async fn assign_role_handler(
     require_admin_claims(&claims)?;
     let assigned_by = payload.assigned_by.or(Some(claims.sub));
     match assign_role(&pool, payload.user_id, &payload.role_code, assigned_by).await {
-        Ok(()) => {
-            Ok((
-                StatusCode::OK,
-                Json(MessageResponse {
-                    message: crate::tr!("auth.role_assigned_success"),
-                }),
-            )
-                .into_response())
-        }
+        Ok(()) => Ok((
+            StatusCode::OK,
+            Json(MessageResponse {
+                message: crate::tr!("auth.role_assigned_success"),
+            }),
+        )
+            .into_response()),
         Err(err) => Err(AppError::bad_request(err)),
     }
 }
@@ -631,7 +670,8 @@ async fn get_user_permissions_handler(
             user_id: id,
             permissions,
         }),
-    ).into_response())
+    )
+        .into_response())
 }
 
 fn extract_bearer_claims(headers: &HeaderMap) -> Result<JwtClaims, AppError> {
@@ -820,8 +860,8 @@ async fn revoke_session_handler(
     Extension(claims): Extension<JwtClaims>,
     Path(id): Path<String>,
 ) -> Result<impl IntoResponse, AppError> {
-    let session_id = Uuid::parse_str(&id)
-        .map_err(|_| AppError::bad_request("Invalid session UUID"))?;
+    let session_id =
+        Uuid::parse_str(&id).map_err(|_| AppError::bad_request("Invalid session UUID"))?;
     revoke_user_session(&pool, claims.sub, session_id).await?;
     Ok((
         StatusCode::OK,

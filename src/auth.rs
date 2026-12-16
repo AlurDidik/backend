@@ -1,9 +1,8 @@
 /// Authentication Service for auth_schema
 /// Handles user registration, verification, authentication, RBAC, sessions,
 /// password management/reset, and audit logging.
-
 use bcrypt::{hash, verify};
-use jsonwebtoken::{decode, encode, DecodingKey, EncodingKey, Header, Validation};
+use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sqlx::types::chrono::{DateTime, Utc};
@@ -200,14 +199,12 @@ pub async fn assign_role(
     role_code: &str,
     assigned_by: Option<i64>,
 ) -> Result<(), String> {
-    let role = sqlx::query_as::<_, SmallIdRow>(
-        "SELECT id FROM auth_schema.roles WHERE code = $1",
-    )
-    .bind(role_code)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
-    .ok_or_else(|| crate::tr!("auth.role_not_found", role_code = role_code))?;
+    let role = sqlx::query_as::<_, SmallIdRow>("SELECT id FROM auth_schema.roles WHERE code = $1")
+        .bind(role_code)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
+        .ok_or_else(|| crate::tr!("auth.role_not_found", role_code = role_code))?;
 
     sqlx::query(
         "INSERT INTO auth_schema.user_roles (user_id, role_id, assigned_by)
@@ -270,11 +267,7 @@ pub async fn register_user(
     .map_err(|e| crate::tr!("auth.failed_save_initial_password_history", error = e.to_string()))?;
 
     // Assign requested role or default to APPLICANT
-    let role_code = req
-        .role_code
-        .as_deref()
-        .unwrap_or("APPLICANT")
-        .to_string();
+    let role_code = req.role_code.as_deref().unwrap_or("APPLICANT").to_string();
     assign_role(pool, user.id, &role_code, Some(user.id)).await?;
 
     // Create verification token
@@ -352,11 +345,13 @@ pub async fn verify_account(
         .await
         .map_err(|e| crate::tr!("auth.failed_mark_token_verified", error = e.to_string()))?;
 
-    sqlx::query("UPDATE auth_schema.users SET is_verified = TRUE WHERE id = $1 AND deleted_at IS NULL")
-        .bind(row.user_id)
-        .execute(pool)
-        .await
-        .map_err(|e| crate::tr!("auth.failed_verify_user", error = e.to_string()))?;
+    sqlx::query(
+        "UPDATE auth_schema.users SET is_verified = TRUE WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(row.user_id)
+    .execute(pool)
+    .await
+    .map_err(|e| crate::tr!("auth.failed_verify_user", error = e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -455,10 +450,9 @@ pub async fn login(
     let role_codes = get_user_roles(pool, user.id).await?;
 
     // Create session using UUID matching auth_schema.user_sessions.id
+    // Opaque refresh token (stored as-is for deterministic lookup; column name is legacy).
     let session_id = Uuid::new_v4();
-    let refresh_token_plain = format!("{}:{}", user.id, session_id);
-    let refresh_token_hash = hash(&refresh_token_plain, 10)
-        .map_err(|e| crate::tr!("auth.failed_hash_refresh_token", error = e.to_string()))?;
+    let refresh_token = Uuid::new_v4().simple().to_string();
     let expires_at = Utc::now() + Duration::from_secs(30 * 24 * 60 * 60);
 
     let device_info: Option<String> = user_agent.map(|ua| ua.chars().take(255).collect());
@@ -469,7 +463,7 @@ pub async fn login(
     )
     .bind(session_id)
     .bind(user.id)
-    .bind(&refresh_token_hash)
+    .bind(&refresh_token)
     .bind(device_info.as_deref())
     .bind(ip_address)
     .bind(expires_at)
@@ -487,12 +481,17 @@ pub async fn login(
     )
     .await;
 
-    let (access_token, expires_in) =
-        issue_access_token(user.id, &user.username, &user.full_name, &role_codes, session_id)?;
+    let (access_token, expires_in) = issue_access_token(
+        user.id,
+        &user.username,
+        &user.full_name,
+        &role_codes,
+        session_id,
+    )?;
 
     Ok(LoginResponse {
         access_token,
-        refresh_token: refresh_token_hash,
+        refresh_token,
         token_type: "Bearer".to_string(),
         expires_in,
     })
@@ -552,11 +551,9 @@ pub async fn refresh_session(
 
     let role_codes = get_user_roles(pool, user.id).await?;
 
-    // Create new session first so replaced_by_session_id FK is valid
+    // Rotate refresh token: create replacement session, then revoke old one.
     let new_session_id = Uuid::new_v4();
-    let new_refresh_token_plain = format!("{}:{}", session.user_id, new_session_id);
-    let new_refresh_token_hash = hash(&new_refresh_token_plain, 10)
-        .map_err(|e| crate::tr!("auth.failed_hash_refresh_token", error = e.to_string()))?;
+    let new_refresh_token = Uuid::new_v4().simple().to_string();
     let expires_at = Utc::now() + Duration::from_secs(30 * 24 * 60 * 60);
 
     let device_info: Option<String> = user_agent.map(|ua| ua.chars().take(255).collect());
@@ -567,7 +564,7 @@ pub async fn refresh_session(
     )
     .bind(new_session_id)
     .bind(session.user_id)
-    .bind(&new_refresh_token_hash)
+    .bind(&new_refresh_token)
     .bind(device_info.as_deref())
     .bind(ip_address)
     .bind(expires_at)
@@ -597,12 +594,17 @@ pub async fn refresh_session(
     )
     .await;
 
-    let (access_token, expires_in) =
-        issue_access_token(session.user_id, &user.username, &user.full_name, &role_codes, new_session_id)?;
+    let (access_token, expires_in) = issue_access_token(
+        session.user_id,
+        &user.username,
+        &user.full_name,
+        &role_codes,
+        new_session_id,
+    )?;
 
     Ok(LoginResponse {
         access_token,
-        refresh_token: new_refresh_token_hash,
+        refresh_token: new_refresh_token,
         token_type: "Bearer".to_string(),
         expires_in,
     })
@@ -652,8 +654,8 @@ pub async fn change_password(
         return Err("New password must not reuse recent passwords".to_string());
     }
 
-    let new_password_hash = hash(new_password, 10)
-        .map_err(|e| format!("Failed to hash new password: {}", e))?;
+    let new_password_hash =
+        hash(new_password, 10).map_err(|e| format!("Failed to hash new password: {}", e))?;
 
     sqlx::query(
         "UPDATE auth_schema.users
@@ -773,8 +775,8 @@ pub async fn confirm_password_reset(
         return Err("New password must not reuse recent passwords".to_string());
     }
 
-    let new_password_hash = hash(new_password, 10)
-        .map_err(|e| format!("Failed to hash new password: {}", e))?;
+    let new_password_hash =
+        hash(new_password, 10).map_err(|e| format!("Failed to hash new password: {}", e))?;
 
     sqlx::query(
         "UPDATE auth_schema.users
@@ -871,15 +873,24 @@ pub async fn get_menus_for_roles_db(
         return Ok(vec![]);
     }
 
+    let normalized_roles: Vec<String> = role_codes
+        .iter()
+        .map(|r| r.trim().to_uppercase())
+        .filter(|r| !r.is_empty())
+        .collect();
+    if normalized_roles.is_empty() {
+        return Ok(vec![]);
+    }
+
     let rows = sqlx::query_as::<_, MenuRow>(
-        "SELECT DISTINCT m.code, m.label, m.path, m.icon, m.menu_group AS group, m.sort_order, m.id
+        "SELECT DISTINCT m.code, m.label, m.path, m.icon, m.menu_group AS \"group\", m.sort_order, m.id
          FROM auth_schema.menus m
          JOIN auth_schema.role_menus rm ON rm.menu_id = m.id
          JOIN auth_schema.roles r ON r.id = rm.role_id
          WHERE r.code = ANY($1) AND m.is_active = TRUE
          ORDER BY m.sort_order ASC, m.id ASC",
     )
-    .bind(role_codes)
+    .bind(&normalized_roles)
     .fetch_all(pool)
     .await
     .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
@@ -908,27 +919,38 @@ pub struct UpsertMenuRequest {
 }
 
 /// Create or update a menu in `auth_schema.menus`.
-pub async fn upsert_menu(pool: &Pool<Postgres>, req: &UpsertMenuRequest) -> Result<MenuItem, String> {
+/// On conflict, only provided optional fields are updated (others keep existing values).
+pub async fn upsert_menu(
+    pool: &Pool<Postgres>,
+    req: &UpsertMenuRequest,
+) -> Result<MenuItem, String> {
+    let code = req.code.trim();
+    let label = req.label.trim();
+    let path = req.path.trim();
+    if code.is_empty() || label.is_empty() || path.is_empty() {
+        return Err("Menu code, label, and path are required".to_string());
+    }
+
     let row = sqlx::query_as::<_, MenuRow>(
         "INSERT INTO auth_schema.menus (code, label, path, icon, menu_group, sort_order, is_active)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         VALUES ($1, $2, $3, COALESCE($4, 'circle'), COALESCE($5, 'Umum'), COALESCE($6, 0), COALESCE($7, TRUE))
          ON CONFLICT (code) DO UPDATE
          SET label = EXCLUDED.label,
              path = EXCLUDED.path,
-             icon = EXCLUDED.icon,
-             menu_group = EXCLUDED.menu_group,
-             sort_order = EXCLUDED.sort_order,
-             is_active = EXCLUDED.is_active,
+             icon = COALESCE($4, auth_schema.menus.icon),
+             menu_group = COALESCE($5, auth_schema.menus.menu_group),
+             sort_order = COALESCE($6, auth_schema.menus.sort_order),
+             is_active = COALESCE($7, auth_schema.menus.is_active),
              updated_at = NOW()
-         RETURNING code, label, path, icon, menu_group AS group, sort_order, id",
+         RETURNING code, label, path, icon, menu_group AS \"group\", sort_order, id",
     )
-    .bind(&req.code)
-    .bind(&req.label)
-    .bind(&req.path)
-    .bind(req.icon.as_deref().unwrap_or("circle"))
-    .bind(req.group.as_deref().unwrap_or("Umum"))
-    .bind(req.sort_order.unwrap_or(0))
-    .bind(req.is_active.unwrap_or(true))
+    .bind(code)
+    .bind(label)
+    .bind(path)
+    .bind(req.icon.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(req.group.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+    .bind(req.sort_order)
+    .bind(req.is_active)
     .fetch_one(pool)
     .await
     .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
@@ -953,12 +975,23 @@ pub async fn assign_role_menus(
     pool: &Pool<Postgres>,
     req: &AssignRoleMenusRequest,
 ) -> Result<(), String> {
+    let role_code = req.role_code.trim().to_uppercase();
     let role = sqlx::query_as::<_, SmallIdRow>("SELECT id FROM auth_schema.roles WHERE code = $1")
-        .bind(&req.role_code)
+        .bind(&role_code)
         .fetch_optional(pool)
         .await
         .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?
-        .ok_or_else(|| crate::tr!("auth.role_not_found", role_code = req.role_code))?;
+        .ok_or_else(|| crate::tr!("auth.role_not_found", role_code = role_code.clone()))?;
+
+    // Normalize, dedupe, and validate menu codes to avoid silent partial mapping.
+    let mut menu_codes: Vec<String> = req
+        .menu_codes
+        .iter()
+        .map(|c| c.trim().to_string())
+        .filter(|c| !c.is_empty())
+        .collect();
+    menu_codes.sort();
+    menu_codes.dedup();
 
     let mut tx = pool
         .begin()
@@ -971,14 +1004,27 @@ pub async fn assign_role_menus(
         .await
         .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
 
-    if !req.menu_codes.is_empty() {
+    if !menu_codes.is_empty() {
+        let existing_codes: Vec<String> =
+            sqlx::query_scalar("SELECT code FROM auth_schema.menus WHERE code = ANY($1)")
+                .bind(&menu_codes)
+                .fetch_all(&mut *tx)
+                .await
+                .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
+
+        if existing_codes.len() != menu_codes.len() {
+            let mut missing = menu_codes.clone();
+            missing.retain(|c| !existing_codes.iter().any(|e| e == c));
+            return Err(format!("Unknown menu codes: {}", missing.join(", ")));
+        }
+
         sqlx::query(
             "INSERT INTO auth_schema.role_menus (role_id, menu_id)
              SELECT $1, m.id FROM auth_schema.menus m WHERE m.code = ANY($2)
              ON CONFLICT (role_id, menu_id) DO NOTHING",
         )
         .bind(role.id)
-        .bind(&req.menu_codes)
+        .bind(&menu_codes)
         .execute(&mut *tx)
         .await
         .map_err(|e| crate::tr!("auth.query_error", error = e.to_string()))?;
