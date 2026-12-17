@@ -305,7 +305,7 @@ pub fn academic_swagger() -> SwaggerUi {
 #[utoipa::path(
     post,
     path = "/api/v1/academic/admissions",
-    tag = "Academic",
+    tag = "Academic - Admissions (PPDB)",
     // header(name="Authorization", description="Bearer token", required = true),
     request_body = CreateAdmissionRequest,
     responses(
@@ -326,7 +326,7 @@ async fn create_admission_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/academic/enrollments",
-    tag = "Academic",
+    tag = "Academic - Grading & Reports",
     request_body = EnrollStudent,
     responses(
         (status = 201, description = "Student enrolled", body = EnrollmentResponse),
@@ -347,7 +347,7 @@ async fn enroll_student_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/academic/students/{id}",
-    tag = "Academic",
+    tag = "Academic - Grading & Reports",
     params(
         ("id" = i64, Path, description = "Student ID")
     ),
@@ -369,7 +369,7 @@ async fn get_student_handler(
 #[utoipa::path(
     put,
     path = "/api/v1/academic/reports/{report_id}/publish",
-    tag = "Academic",
+    tag = "Academic - Grading & Reports",
     params(
         ("report_id" = i64, Path, description = "Term report ID")
     ),
@@ -408,7 +408,7 @@ async fn publish_term_report_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/academic/students/{student_id}/reports/{academic_term_id}",
-    tag = "Academic",
+    tag = "Academic - Grading & Reports",
     params(
         ("student_id" = i64, Path, description = "Student ID"),
         ("academic_term_id" = i64, Path, description = "Academic Term ID")
@@ -428,7 +428,7 @@ async fn get_term_report_handler(
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
-#[utoipa::path(post, path="/api/v1/academic/admission-periods", tag="Academic", request_body=CreateAdmissionPeriodRequest, responses((status=201, body=AdmissionPeriodResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/admission-periods", tag="Academic - Admissions (PPDB)", request_body=CreateAdmissionPeriodRequest, responses((status=201, body=AdmissionPeriodResponse), (status=400, body=ErrorResponse)))]
 async fn create_admission_period_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateAdmissionPeriodRequest>,
@@ -438,7 +438,7 @@ async fn create_admission_period_handler(
         .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
-#[utoipa::path(post, path="/api/v1/academic/admission-quotas", tag="Academic", request_body=UpsertAdmissionQuotaRequest, responses((status=200, body=AdmissionQuotaResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/admission-quotas", tag="Academic - Admissions (PPDB)", request_body=UpsertAdmissionQuotaRequest, responses((status=200, body=AdmissionQuotaResponse), (status=400, body=ErrorResponse)))]
 async fn upsert_admission_quota_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<UpsertAdmissionQuotaRequest>,
@@ -448,7 +448,7 @@ async fn upsert_admission_quota_handler(
         .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)))
 }
-#[utoipa::path(put, path="/api/v1/academic/admissions/{id}/decision", tag="Academic", params(("id"=i64, Path, description="Admission ID")), request_body=AdmissionDecisionRequest, responses((status=200, body=AdmissionResponse), (status=400, body=ErrorResponse), (status=404, body=ErrorResponse)))]
+#[utoipa::path(put, path="/api/v1/academic/admissions/{id}/decision", tag="Academic - Admissions (PPDB)", params(("id"=i64, Path, description="Admission ID")), request_body=AdmissionDecisionRequest, responses((status=200, body=AdmissionResponse), (status=400, body=ErrorResponse), (status=404, body=ErrorResponse)))]
 async fn decide_admission_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -463,7 +463,7 @@ async fn decide_admission_handler(
     })?;
     Ok((StatusCode::OK, Json(res)))
 }
-#[utoipa::path(post, path="/api/v1/academic/admissions/{id}/documents", tag="Academic", params(("id"=i64, Path, description="Admission ID")), request_body=AdmissionDocumentRequest, responses((status=201, body=AdmissionDocumentResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/admissions/{id}/documents", tag="Academic - Admissions (PPDB)", params(("id"=i64, Path, description="Admission ID")), request_body=AdmissionDocumentRequest, responses((status=201, body=AdmissionDocumentResponse), (status=400, body=ErrorResponse)))]
 async fn add_admission_document_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -475,7 +475,7 @@ async fn add_admission_document_handler(
         .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
-#[utoipa::path(post, path="/api/v1/academic/transfers", tag="Academic", request_body=CreateTransferRequest, responses((status=201, body=TransferResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/transfers", tag="Academic - Transfers", request_body=CreateTransferRequest, responses((status=201, body=TransferResponse), (status=400, body=ErrorResponse)))]
 async fn create_transfer_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateTransferRequest>,
@@ -485,7 +485,7 @@ async fn create_transfer_handler(
         .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
-#[utoipa::path(post, path="/api/v1/academic/transfers/{id}/grade-conversions", tag="Academic", params(("id"=i64, Path, description="Transfer ID")), request_body=TransferGradeConversionRequest, responses((status=201, body=MessageResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/transfers/{id}/grade-conversions", tag="Academic - Transfers", params(("id"=i64, Path, description="Transfer ID")), request_body=TransferGradeConversionRequest, responses((status=201, body=MessageResponse), (status=400, body=ErrorResponse)))]
 async fn add_transfer_grade_conversion_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -502,7 +502,7 @@ async fn add_transfer_grade_conversion_handler(
         }),
     ))
 }
-#[utoipa::path(post, path="/api/v1/academic/teacher-vacancies", tag="Academic", request_body=CreateTeacherVacancyRequest, responses((status=201, body=TeacherVacancyResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/teacher-vacancies", tag="Academic - Teacher Recruitment", request_body=CreateTeacherVacancyRequest, responses((status=201, body=TeacherVacancyResponse), (status=400, body=ErrorResponse)))]
 async fn create_teacher_vacancy_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateTeacherVacancyRequest>,
@@ -512,7 +512,7 @@ async fn create_teacher_vacancy_handler(
         .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
-#[utoipa::path(post, path="/api/v1/academic/teacher-applications", tag="Academic", request_body=CreateTeacherApplicationRequest, responses((status=201, body=TeacherApplicationResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/teacher-applications", tag="Academic - Teacher Recruitment", request_body=CreateTeacherApplicationRequest, responses((status=201, body=TeacherApplicationResponse), (status=400, body=ErrorResponse)))]
 async fn create_teacher_application_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateTeacherApplicationRequest>,
@@ -522,7 +522,7 @@ async fn create_teacher_application_handler(
         .map_err(AppError::bad_request)?;
     Ok((StatusCode::CREATED, Json(res)))
 }
-#[utoipa::path(put, path="/api/v1/academic/teacher-applications/{id}/decision", tag="Academic", params(("id"=i64, Path, description="Teacher application ID")), request_body=TeacherApplicationDecisionRequest, responses((status=200, body=TeacherApplicationResponse), (status=400, body=ErrorResponse), (status=404, body=ErrorResponse)))]
+#[utoipa::path(put, path="/api/v1/academic/teacher-applications/{id}/decision", tag="Academic - Teacher Recruitment", params(("id"=i64, Path, description="Teacher application ID")), request_body=TeacherApplicationDecisionRequest, responses((status=200, body=TeacherApplicationResponse), (status=400, body=ErrorResponse), (status=404, body=ErrorResponse)))]
 async fn decide_teacher_application_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -569,7 +569,7 @@ struct GradeComponentQuery {
     teaching_assignment_id: Option<i64>,
 }
 
-#[utoipa::path(get, path="/api/v1/academic/admissions", tag="Academic", params(YearStatusQuery), responses((status=200, body=Vec<AdmissionSummaryItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/admissions", tag="Academic - Admissions (PPDB)", params(YearStatusQuery), responses((status=200, body=Vec<AdmissionSummaryItem>)))]
 async fn list_admissions_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<YearStatusQuery>,
@@ -580,7 +580,7 @@ async fn list_admissions_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/admissions/{id}", tag="Academic", params(("id"=i64, Path, description="Admission ID")), responses((status=200, body=AdmissionSummaryItem), (status=404, body=ErrorResponse)))]
+#[utoipa::path(get, path="/api/v1/academic/admissions/{id}", tag="Academic - Admissions (PPDB)", params(("id"=i64, Path, description="Admission ID")), responses((status=200, body=AdmissionSummaryItem), (status=404, body=ErrorResponse)))]
 async fn get_admission_detail_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -591,7 +591,7 @@ async fn get_admission_detail_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/admission-periods", tag="Academic", params(YearQuery), responses((status=200, body=Vec<AdmissionPeriodItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/admission-periods", tag="Academic - Admissions (PPDB)", params(YearQuery), responses((status=200, body=Vec<AdmissionPeriodItem>)))]
 async fn list_admission_periods_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<YearQuery>,
@@ -602,7 +602,7 @@ async fn list_admission_periods_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/admission-periods/{id}/quotas", tag="Academic", params(("id"=i64, Path, description="Admission period ID")), responses((status=200, body=Vec<AdmissionQuotaItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/admission-periods/{id}/quotas", tag="Academic - Admissions (PPDB)", params(("id"=i64, Path, description="Admission period ID")), responses((status=200, body=Vec<AdmissionQuotaItem>)))]
 async fn list_admission_quotas_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -613,7 +613,7 @@ async fn list_admission_quotas_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(put, path="/api/v1/academic/admission-documents/{id}/verify", tag="Academic", params(("id"=i64, Path, description="Admission document ID")), request_body=VerifyDocumentRequest, responses((status=200, body=VerifyDocumentResponse), (status=404, body=ErrorResponse)))]
+#[utoipa::path(put, path="/api/v1/academic/admission-documents/{id}/verify", tag="Academic - Admissions (PPDB)", params(("id"=i64, Path, description="Admission document ID")), request_body=VerifyDocumentRequest, responses((status=200, body=VerifyDocumentResponse), (status=404, body=ErrorResponse)))]
 async fn verify_admission_document_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -625,7 +625,7 @@ async fn verify_admission_document_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/transfers", tag="Academic", params(YearStatusQuery), responses((status=200, body=Vec<TransferItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/transfers", tag="Academic - Transfers", params(YearStatusQuery), responses((status=200, body=Vec<TransferItem>)))]
 async fn list_transfers_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<YearStatusQuery>,
@@ -636,7 +636,7 @@ async fn list_transfers_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(put, path="/api/v1/academic/transfers/{id}/decision", tag="Academic", params(("id"=i64, Path, description="Transfer ID")), request_body=TransferDecisionRequest, responses((status=200, body=TransferItem), (status=404, body=ErrorResponse)))]
+#[utoipa::path(put, path="/api/v1/academic/transfers/{id}/decision", tag="Academic - Transfers", params(("id"=i64, Path, description="Transfer ID")), request_body=TransferDecisionRequest, responses((status=200, body=TransferItem), (status=404, body=ErrorResponse)))]
 async fn decide_transfer_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -648,7 +648,7 @@ async fn decide_transfer_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/teacher-vacancies", tag="Academic", params(YearStatusQuery), responses((status=200, body=Vec<TeacherVacancyItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/teacher-vacancies", tag="Academic - Teacher Recruitment", params(YearStatusQuery), responses((status=200, body=Vec<TeacherVacancyItem>)))]
 async fn list_teacher_vacancies_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<YearStatusQuery>,
@@ -659,7 +659,7 @@ async fn list_teacher_vacancies_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/teacher-applications", tag="Academic", params(VacancyStatusQuery), responses((status=200, body=Vec<TeacherApplicationItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/teacher-applications", tag="Academic - Teacher Recruitment", params(VacancyStatusQuery), responses((status=200, body=Vec<TeacherApplicationItem>)))]
 async fn list_teacher_applications_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<VacancyStatusQuery>,
@@ -670,7 +670,7 @@ async fn list_teacher_applications_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/academic-years", tag="Academic", responses((status=200, body=Vec<AcademicYearItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/academic-years", tag="Academic - Master Data", responses((status=200, body=Vec<AcademicYearItem>)))]
 async fn list_academic_years_handler(
     State(pool): State<Pool<Postgres>>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -680,7 +680,7 @@ async fn list_academic_years_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/academic-years", tag="Academic", request_body=CreateAcademicYearRequest, responses((status=201, body=AcademicYearItem)))]
+#[utoipa::path(post, path="/api/v1/academic/academic-years", tag="Academic - Master Data", request_body=CreateAcademicYearRequest, responses((status=201, body=AcademicYearItem)))]
 async fn create_academic_year_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateAcademicYearRequest>,
@@ -691,7 +691,7 @@ async fn create_academic_year_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/academic-terms", tag="Academic", params(YearQuery), responses((status=200, body=Vec<AcademicTermItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/academic-terms", tag="Academic - Master Data", params(YearQuery), responses((status=200, body=Vec<AcademicTermItem>)))]
 async fn list_academic_terms_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<YearQuery>,
@@ -702,7 +702,7 @@ async fn list_academic_terms_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/academic-terms", tag="Academic", request_body=CreateAcademicTermRequest, responses((status=201, body=AcademicTermItem)))]
+#[utoipa::path(post, path="/api/v1/academic/academic-terms", tag="Academic - Master Data", request_body=CreateAcademicTermRequest, responses((status=201, body=AcademicTermItem)))]
 async fn create_academic_term_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateAcademicTermRequest>,
@@ -713,7 +713,7 @@ async fn create_academic_term_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/grade-levels", tag="Academic", responses((status=200, body=Vec<GradeLevelItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/grade-levels", tag="Academic - Master Data", responses((status=200, body=Vec<GradeLevelItem>)))]
 async fn list_grade_levels_handler(
     State(pool): State<Pool<Postgres>>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -723,7 +723,7 @@ async fn list_grade_levels_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/grade-levels", tag="Academic", request_body=CreateGradeLevelRequest, responses((status=201, body=GradeLevelItem)))]
+#[utoipa::path(post, path="/api/v1/academic/grade-levels", tag="Academic - Master Data", request_body=CreateGradeLevelRequest, responses((status=201, body=GradeLevelItem)))]
 async fn create_grade_level_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateGradeLevelRequest>,
@@ -734,7 +734,7 @@ async fn create_grade_level_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/subjects", tag="Academic", responses((status=200, body=Vec<SubjectItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/subjects", tag="Academic - Master Data", responses((status=200, body=Vec<SubjectItem>)))]
 async fn list_subjects_handler(
     State(pool): State<Pool<Postgres>>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -742,7 +742,7 @@ async fn list_subjects_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/subjects", tag="Academic", request_body=CreateSubjectRequest, responses((status=201, body=SubjectItem)))]
+#[utoipa::path(post, path="/api/v1/academic/subjects", tag="Academic - Master Data", request_body=CreateSubjectRequest, responses((status=201, body=SubjectItem)))]
 async fn create_subject_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateSubjectRequest>,
@@ -753,7 +753,7 @@ async fn create_subject_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/class-rooms", tag="Academic", params(YearQuery), responses((status=200, body=Vec<ClassRoomItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/class-rooms", tag="Academic - Master Data", params(YearQuery), responses((status=200, body=Vec<ClassRoomItem>)))]
 async fn list_class_rooms_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<YearQuery>,
@@ -764,7 +764,7 @@ async fn list_class_rooms_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/class-rooms", tag="Academic", request_body=CreateClassRoomRequest, responses((status=201, body=ClassRoomItem)))]
+#[utoipa::path(post, path="/api/v1/academic/class-rooms", tag="Academic - Master Data", request_body=CreateClassRoomRequest, responses((status=201, body=ClassRoomItem)))]
 async fn create_class_room_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateClassRoomRequest>,
@@ -775,7 +775,7 @@ async fn create_class_room_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/class-rooms/availability", tag="Academic", params(AvailabilityQuery), responses((status=200, body=Vec<ClassRoomAvailabilityItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/class-rooms/availability", tag="Academic - Master Data", params(AvailabilityQuery), responses((status=200, body=Vec<ClassRoomAvailabilityItem>)))]
 async fn get_classroom_availability_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<AvailabilityQuery>,
@@ -786,7 +786,7 @@ async fn get_classroom_availability_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/teachers", tag="Academic", responses((status=200, body=Vec<TeacherItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/teachers", tag="Academic - Master Data", responses((status=200, body=Vec<TeacherItem>)))]
 async fn list_teachers_handler(
     State(pool): State<Pool<Postgres>>,
 ) -> Result<impl IntoResponse, AppError> {
@@ -794,7 +794,7 @@ async fn list_teachers_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/teachers", tag="Academic", request_body=CreateTeacherRequest, responses((status=201, body=TeacherItem)))]
+#[utoipa::path(post, path="/api/v1/academic/teachers", tag="Academic - Master Data", request_body=CreateTeacherRequest, responses((status=201, body=TeacherItem)))]
 async fn create_teacher_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateTeacherRequest>,
@@ -805,7 +805,7 @@ async fn create_teacher_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/teaching-assignments", tag="Academic", params(YearQuery), responses((status=200, body=Vec<TeachingAssignmentItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/teaching-assignments", tag="Academic - Master Data", params(YearQuery), responses((status=200, body=Vec<TeachingAssignmentItem>)))]
 async fn list_teaching_assignments_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<YearQuery>,
@@ -816,7 +816,7 @@ async fn list_teaching_assignments_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/teaching-assignments", tag="Academic", request_body=CreateTeachingAssignmentRequest, responses((status=201, body=TeachingAssignmentItem)))]
+#[utoipa::path(post, path="/api/v1/academic/teaching-assignments", tag="Academic - Master Data", request_body=CreateTeachingAssignmentRequest, responses((status=201, body=TeachingAssignmentItem)))]
 async fn create_teaching_assignment_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateTeachingAssignmentRequest>,
@@ -827,7 +827,7 @@ async fn create_teaching_assignment_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/class-rooms/auto-assign", tag="Academic", request_body=AutoAssignClassesRequest, responses((status=200, body=AutoAssignClassesResponse), (status=400, body=ErrorResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/class-rooms/auto-assign", tag="Academic - Master Data", request_body=AutoAssignClassesRequest, responses((status=200, body=AutoAssignClassesResponse), (status=400, body=ErrorResponse)))]
 async fn auto_assign_classes_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<AutoAssignClassesRequest>,
@@ -838,7 +838,7 @@ async fn auto_assign_classes_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/academic-years/{id}/rollover", tag="Academic", params(("id"=i64, Path, description="Source academic year ID")), request_body=AcademicYearRolloverRequest, responses((status=200, body=AcademicYearRolloverResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/academic-years/{id}/rollover", tag="Academic - Master Data", params(("id"=i64, Path, description="Source academic year ID")), request_body=AcademicYearRolloverRequest, responses((status=200, body=AcademicYearRolloverResponse)))]
 async fn rollover_academic_year_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -850,7 +850,7 @@ async fn rollover_academic_year_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(get, path="/api/v1/academic/grade-components", tag="Academic", params(GradeComponentQuery), responses((status=200, body=Vec<GradeComponentItem>)))]
+#[utoipa::path(get, path="/api/v1/academic/grade-components", tag="Academic - Grading & Reports", params(GradeComponentQuery), responses((status=200, body=Vec<GradeComponentItem>)))]
 async fn list_grade_components_handler(
     State(pool): State<Pool<Postgres>>,
     Query(q): Query<GradeComponentQuery>,
@@ -861,7 +861,7 @@ async fn list_grade_components_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/grade-components", tag="Academic", request_body=CreateGradeComponentRequest, responses((status=201, body=GradeComponentItem)))]
+#[utoipa::path(post, path="/api/v1/academic/grade-components", tag="Academic - Grading & Reports", request_body=CreateGradeComponentRequest, responses((status=201, body=GradeComponentItem)))]
 async fn create_grade_component_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateGradeComponentRequest>,
@@ -872,7 +872,7 @@ async fn create_grade_component_handler(
     Ok((StatusCode::CREATED, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/student-grades", tag="Academic", request_body=UpsertStudentGradeRequest, responses((status=200, body=StudentGradeItem)))]
+#[utoipa::path(post, path="/api/v1/academic/student-grades", tag="Academic - Grading & Reports", request_body=UpsertStudentGradeRequest, responses((status=200, body=StudentGradeItem)))]
 async fn upsert_student_grade_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<UpsertStudentGradeRequest>,
@@ -883,7 +883,7 @@ async fn upsert_student_grade_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/subject-summaries/calculate", tag="Academic", request_body=CalculateSubjectSummariesRequest, responses((status=200, body=CalculateCountResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/subject-summaries/calculate", tag="Academic - Grading & Reports", request_body=CalculateSubjectSummariesRequest, responses((status=200, body=CalculateCountResponse)))]
 async fn calculate_subject_summaries_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CalculateSubjectSummariesRequest>,
@@ -894,7 +894,7 @@ async fn calculate_subject_summaries_handler(
     Ok((StatusCode::OK, Json(res)))
 }
 
-#[utoipa::path(put, path="/api/v1/academic/reports/{id}/attendance", tag="Academic", params(("id"=i64, Path, description="Term report ID")), request_body=UpdateReportAttendanceRequest, responses((status=200, body=MessageResponse), (status=404, body=ErrorResponse)))]
+#[utoipa::path(put, path="/api/v1/academic/reports/{id}/attendance", tag="Academic - Grading & Reports", params(("id"=i64, Path, description="Term report ID")), request_body=UpdateReportAttendanceRequest, responses((status=200, body=MessageResponse), (status=404, body=ErrorResponse)))]
 async fn update_report_attendance_handler(
     State(pool): State<Pool<Postgres>>,
     Path(id): Path<i64>,
@@ -911,7 +911,7 @@ async fn update_report_attendance_handler(
     ))
 }
 
-#[utoipa::path(post, path="/api/v1/academic/reports/calculate", tag="Academic", request_body=CalculateTermReportsRequest, responses((status=200, body=CalculateCountResponse)))]
+#[utoipa::path(post, path="/api/v1/academic/reports/calculate", tag="Academic - Grading & Reports", request_body=CalculateTermReportsRequest, responses((status=200, body=CalculateCountResponse)))]
 async fn calculate_term_reports_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CalculateTermReportsRequest>,

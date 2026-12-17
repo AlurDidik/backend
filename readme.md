@@ -56,26 +56,28 @@ All service functions accept a shared `&Pool<Postgres>` connection pool:
 
 ## API Routes & Swagger UI
 
-The HTTP server (`axum`) separates Auth, Academic, and PPDB Public routes and mounts an independent OpenAPI spec + Swagger UI for each:
+The HTTP server (`axum`) keeps Auth, Academic, and PPDB Public routes separated by path, and exposes a single unified Swagger UI that groups them by section/tag:
 
-- **Auth API** (`/api/v1/auth`)
-  - Swagger UI: `http://localhost:8080/api/v1/auth/docs`
-  - OpenAPI JSON: `http://localhost:8080/api/v1/auth/openapi.json`
+- **Unified Swagger UI**: `http://localhost:8080/docs`
+- **Unified OpenAPI JSON**: `http://localhost:8080/api-docs/openapi.json`
+- **Groups (tags/sections)**: `Auth`, `Academic`, `PPDB Public`
+
+### Auth API (`/api/v1/auth`, tag: `Auth`)
   - `POST /api/v1/auth/login`
   - `POST /api/v1/auth/refresh`
   - `POST /api/v1/auth/logout`
   - `POST /api/v1/auth/change-password`
-- **Academic API** (`/api/v1/academic`)
-  - Swagger UI: `http://localhost:8080/api/v1/academic/docs`
-  - OpenAPI JSON: `http://localhost:8080/api/v1/academic/openapi.json`
+  - (plus the rest of the auth endpoints shown in Swagger)
+
+### Academic API (`/api/v1/academic`, tag: `Academic`)
   - `POST /api/v1/academic/admissions`
   - `POST /api/v1/academic/enrollments`
   - `GET /api/v1/academic/students/{id}`
   - `PUT /api/v1/academic/reports/{report_id}/publish`
   - `GET /api/v1/academic/students/{student_id}/reports/{academic_term_id}`
-- **PPDB Public API** (`/api/v1/public/ppdb`, no auth required, per-IP rate limited)
-  - Swagger UI: `http://localhost:8080/api/v1/public/ppdb/docs`
-  - OpenAPI JSON: `http://localhost:8080/api/v1/public/ppdb/openapi.json`
+  - (plus the rest of the academic endpoints shown in Swagger)
+
+### PPDB Public API (`/api/v1/public/ppdb`, tag: `PPDB Public`, no auth required, per-IP rate limited)
   - Rate limit: default `10` requests / `60` seconds per client IP (`429 Too Many Requests` with `Retry-After` header, `retry_after_seconds`, and localized try-again message; `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` on allowed responses)
   - `GET /api/v1/public/ppdb/academic-years`
   - `GET /api/v1/public/ppdb/grade-levels`

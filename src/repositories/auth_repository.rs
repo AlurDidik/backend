@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::error::AppError;
 use crate::models::auth::{MeRow, VerifyUserRow};
+use crate::utils::pagination::{PaginatedResponse, normalize_pagination};
 
 #[derive(Debug, Serialize, ToSchema)]
 pub struct MeResponse {
@@ -58,6 +59,8 @@ pub struct AdminUserItem {
     pub last_login_at: Option<String>,
     pub created_at: String,
 }
+
+pub type PaginatedUsersResponse = PaginatedResponse<AdminUserItem>;
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct UpdateUserStatusRequest {
@@ -253,9 +256,29 @@ pub async fn list_users(
     pool: &Pool<Postgres>,
     search: Option<&str>,
     is_active: Option<bool>,
-) -> Result<Vec<AdminUserItem>, AppError> {
-    let pattern = search.map(|s| format!("%{}%", s.trim()));
-    sqlx::query_as::<_, AdminUserItem>(
+    page: Option<u32>,
+    per_page: Option<u32>,
+) -> Result<PaginatedUsersResponse, AppError> {
+    let trimmed_search = search.map(str::trim).filter(|s| !s.is_empty());
+    let pattern = trimmed_search.map(|s| format!("%{}%", s));
+    let (page, page_size, offset) = normalize_pagination(page, per_page);
+
+    let raw_total: i64 = sqlx::query_scalar(
+        r#"
+        SELECT COUNT(*)
+        FROM auth_schema.users
+        WHERE deleted_at IS NULL
+          AND ($1::text IS NULL OR username ILIKE $1 OR full_name ILIKE $1 OR email ILIKE $1)
+          AND ($2::boolean IS NULL OR is_active = $2)
+        "#,
+    )
+    .bind(&pattern)
+    .bind(is_active)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))?;
+
+    let items = sqlx::query_as::<_, AdminUserItem>(
         r#"
         SELECT
             id,
@@ -274,13 +297,33 @@ pub async fn list_users(
           AND ($1::text IS NULL OR username ILIKE $1 OR full_name ILIKE $1 OR email ILIKE $1)
           AND ($2::boolean IS NULL OR is_active = $2)
         ORDER BY id DESC
+        LIMIT $3 OFFSET $4
         "#,
     )
-    .bind(pattern)
+    .bind(&pattern)
     .bind(is_active)
+    .bind(i64::from(page_size))
+    .bind(offset)
     .fetch_all(pool)
     .await
-    .map_err(|e| AppError::database(e.to_string()))
+    .map_err(|e| AppError::database(e.to_string()))?;
+
+    let mut extra_params = Vec::new();
+    if let Some(s) = trimmed_search {
+        extra_params.push(("search", s.to_string()));
+    }
+    if let Some(active) = is_active {
+        extra_params.push(("is_active", active.to_string()));
+    }
+
+    Ok(PaginatedResponse::new(
+        "/api/v1/auth/users",
+        items,
+        page,
+        page_size,
+        raw_total,
+        &extra_params,
+    ))
 }
 
 pub async fn update_user_status(

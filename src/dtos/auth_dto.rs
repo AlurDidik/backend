@@ -72,6 +72,8 @@ pub struct UserPermissionsResponse {
 pub struct UserListQuery {
     pub search: Option<String>,
     pub is_active: Option<bool>,
+    pub page: Option<u32>,
+    pub per_page: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]

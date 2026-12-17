@@ -249,6 +249,52 @@ pub async fn run_schema_migrations(pool: &Pool<Postgres>) -> Result<(), sqlx::Er
         "#,
     ).await?;
 
+    // Table: auth_schema.menus (menu tree / RBAC navigation)
+    pool.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS auth_schema.menus (
+            id SMALLSERIAL PRIMARY KEY,
+            parent_id SMALLINT REFERENCES auth_schema.menus(id) ON DELETE SET NULL,
+            code VARCHAR(60) NOT NULL UNIQUE,
+            label VARCHAR(120) NOT NULL,
+            path VARCHAR(255) NOT NULL,
+            icon VARCHAR(80),
+            menu_group VARCHAR(60),
+            sort_order SMALLINT NOT NULL DEFAULT 0,
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+        )
+        "#,
+    )
+    .await?;
+    pool.execute("ALTER TABLE auth_schema.menus ADD COLUMN IF NOT EXISTS parent_id SMALLINT REFERENCES auth_schema.menus(id) ON DELETE SET NULL")
+        .await?;
+    pool.execute(
+        "CREATE INDEX IF NOT EXISTS idx_auth_menus_parent_id ON auth_schema.menus(parent_id)",
+    )
+    .await?;
+    pool.execute("CREATE INDEX IF NOT EXISTS idx_auth_menus_active_sort ON auth_schema.menus(is_active, sort_order, id)")
+        .await?;
+    pool.execute(r#"DROP TRIGGER IF EXISTS trg_auth_menus_updated_at ON auth_schema.menus; CREATE TRIGGER trg_auth_menus_updated_at BEFORE UPDATE ON auth_schema.menus FOR EACH ROW EXECUTE FUNCTION auth_schema.set_updated_at()"#)
+        .await?;
+
+    // Table: auth_schema.role_menus
+    pool.execute(
+        r#"
+        CREATE TABLE IF NOT EXISTS auth_schema.role_menus (
+            role_id SMALLINT NOT NULL REFERENCES auth_schema.roles(id) ON DELETE CASCADE,
+            menu_id SMALLINT NOT NULL REFERENCES auth_schema.menus(id) ON DELETE CASCADE,
+            PRIMARY KEY (role_id, menu_id)
+        )
+        "#,
+    )
+    .await?;
+    pool.execute(
+        "CREATE INDEX IF NOT EXISTS idx_auth_role_menus_menu ON auth_schema.role_menus(menu_id)",
+    )
+    .await?;
+
     // Table: auth_schema.user_roles
     pool.execute(
         r#"

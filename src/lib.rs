@@ -35,10 +35,101 @@ use tower::buffer::BufferLayer;
 use tower::limit::RateLimitLayer;
 use tower::load_shed::LoadShedLayer;
 use tower::{BoxError, ServiceBuilder};
+use utoipa::OpenApi;
+use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
+use utoipa_swagger_ui::SwaggerUi;
 
 use crate::error::AppError;
 
-/// Build the application router with separated Auth & Academic API routes and Swagger UIs.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "AlurDidik API",
+        version = "1.0.0",
+        description = "Unified API documentation for AlurDidik (Auth, Academic, and PPDB Public)."
+    ),
+    tags(
+        (name = "Auth - Registration & Verification", description = "User registration, email/phone verification, and resend verification"),
+        (name = "Auth - Session", description = "Login, refresh token, and logout"),
+        (name = "Auth - Password", description = "Change password and password reset flow"),
+        (name = "Auth - Profile & Sessions", description = "Current user profile and active session management"),
+        (name = "Auth - Menus", description = "Menu tree, menu CRUD, and role-menu assignment"),
+        (name = "Auth - RBAC & Admin", description = "Users, roles, permissions, assignments, and audit logs"),
+        (name = "Academic - Admissions (PPDB)", description = "Admission periods, quotas, applications, decisions, and documents"),
+        (name = "Academic - Transfers", description = "Student transfer requests, decisions, and grade conversions"),
+        (name = "Academic - Teacher Recruitment", description = "Teacher vacancies, applications, and hiring decisions"),
+        (name = "Academic - Master Data", description = "Academic years/terms, grade levels, subjects, classes, teachers, and assignments"),
+        (name = "Academic - Grading & Reports", description = "Grades, summaries, term reports, enrollment, and student report publishing"),
+        (name = "PPDB Public - Reference", description = "Public reference data for PPDB (years, grade levels, periods, quotas)"),
+        (name = "PPDB Public - Registration", description = "Public PPDB registration, document upload, and status check")
+    )
+)]
+struct ApiDoc;
+
+pub fn merged_openapi() -> utoipa::openapi::OpenApi {
+    let mut doc = ApiDoc::openapi();
+    doc.merge(routes::auth::AuthApiDoc::openapi());
+    doc.merge(routes::academic::AcademicApiDoc::openapi());
+    doc.merge(routes::ppdb_public::PpdbPublicApiDoc::openapi());
+
+    // Add bearer auth scheme so Swagger UI shows "Authorize" and can send JWT.
+    let components = doc.components.get_or_insert_with(Default::default);
+    components.add_security_scheme(
+        "bearer_auth",
+        SecurityScheme::Http(
+            HttpBuilder::new()
+                .scheme(HttpAuthScheme::Bearer)
+                .bearer_format("JWT")
+                .description(Some(
+                    "Paste JWT access token from /api/v1/auth/login (without 'Bearer ' prefix).",
+                ))
+                .build(),
+        ),
+    );
+
+    // Apply bearer auth by default; public endpoints explicitly opt out.
+    let bearer_req = utoipa::openapi::security::SecurityRequirement::new(
+        "bearer_auth",
+        std::iter::empty::<String>(),
+    );
+    for (path, item) in doc.paths.paths.iter_mut() {
+        let is_public = path.starts_with("/api/v1/public/ppdb")
+            || matches!(
+                path.as_str(),
+                "/api/v1/auth/register"
+                    | "/api/v1/auth/verify"
+                    | "/api/v1/auth/verify/resend"
+                    | "/api/v1/auth/login"
+                    | "/api/v1/auth/refresh"
+                    | "/api/v1/auth/password-reset/request"
+                    | "/api/v1/auth/password-reset/confirm"
+            );
+        let ops = [
+            &mut item.get,
+            &mut item.post,
+            &mut item.put,
+            &mut item.patch,
+            &mut item.delete,
+        ];
+        for op in ops {
+            if let Some(op) = op {
+                if is_public {
+                    op.security = Some(Vec::new()); // no auth
+                } else {
+                    op.security = Some(vec![bearer_req.clone()]);
+                }
+            }
+        }
+    }
+
+    doc
+}
+
+pub fn swagger_ui() -> SwaggerUi {
+    SwaggerUi::new("/docs").url("/api-docs/openapi.json", merged_openapi())
+}
+
+/// Build the application router with separated Auth & Academic API routes and a unified Swagger UI.
 pub fn create_app(pool: Pool<Postgres>) -> Router {
     let router = Router::new()
         .nest("/api/v1/auth", routes::auth::auth_router(pool.clone()))
@@ -50,9 +141,7 @@ pub fn create_app(pool: Pool<Postgres>) -> Router {
             "/api/v1/public/ppdb",
             routes::ppdb_public::ppdb_public_router(pool),
         )
-        .merge(routes::auth::auth_swagger())
-        .merge(routes::academic::academic_swagger())
-        .merge(routes::ppdb_public::ppdb_public_swagger());
+        .merge(swagger_ui());
 
     let max_requests = env::var("RATE_LIMIT_MAX_REQUESTS")
         .ok()

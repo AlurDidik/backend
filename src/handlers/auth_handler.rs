@@ -24,14 +24,15 @@ use crate::auth::{
     verify_account,
 };
 use crate::auth_ops::{
-    AdminUserItem, AssignRolePermissionsRequest, AuditLogItem, MeResponse, PermissionItem,
-    ResendVerificationRequest, ResendVerificationResponse, RoleItem, UpdateUserStatusRequest,
-    UserSessionItem, assign_role_permissions, get_me, list_audit_logs, list_permissions,
-    list_roles, list_user_sessions, list_users, resend_verification_token, revoke_user_session,
-    soft_delete_user, update_user_status,
+    AdminUserItem, AssignRolePermissionsRequest, AuditLogItem, MeResponse, PaginatedUsersResponse,
+    PermissionItem, ResendVerificationRequest, ResendVerificationResponse, RoleItem,
+    UpdateUserStatusRequest, UserSessionItem, assign_role_permissions, get_me, list_audit_logs,
+    list_permissions, list_roles, list_user_sessions, list_users, resend_verification_token,
+    revoke_user_session, soft_delete_user, update_user_status,
 };
 use crate::errors::{AppError, AppErrorSchema};
 use crate::routes::{ErrorResponse, MessageResponse};
+use crate::utils::pagination::{PaginationLinks, paginated_json_response};
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct VerifyAccountRequest {
@@ -142,6 +143,8 @@ pub struct UserPermissionsResponse {
         MeResponse,
         UserSessionItem,
         AdminUserItem,
+        PaginatedUsersResponse,
+        PaginationLinks,
         UpdateUserStatusRequest,
         RoleItem,
         PermissionItem,
@@ -375,7 +378,7 @@ fn extract_client_context(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/register",
-    tag = "Auth",
+    tag = "Auth - Registration & Verification",
     request_body = RegisterRequest,
     responses(
         (status = 201, description = "User registered and verification token issued", body = RegisterResponse),
@@ -398,7 +401,7 @@ async fn register_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/verify",
-    tag = "Auth",
+    tag = "Auth - Registration & Verification",
     request_body = VerifyAccountRequest,
     responses(
         (status = 200, description = "Account verified", body = MessageResponse),
@@ -430,7 +433,7 @@ async fn verify_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/login",
-    tag = "Auth",
+    tag = "Auth - Session",
     request_body = LoginRequest,
     responses(
         (status = 200, description = "Login successful", body = LoginResponse),
@@ -466,7 +469,7 @@ async fn login_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/refresh",
-    tag = "Auth",
+    tag = "Auth - Session",
     request_body = RefreshSessionRequest,
     responses(
         (status = 200, description = "Session refreshed", body = LoginResponse),
@@ -492,7 +495,7 @@ async fn refresh_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/logout",
-    tag = "Auth",
+    tag = "Auth - Session",
     request_body = LogoutRequest,
     responses(
         (status = 200, description = "All active sessions revoked", body = MessageResponse),
@@ -521,7 +524,7 @@ async fn logout_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/change-password",
-    tag = "Auth",
+    tag = "Auth - Password",
     request_body = ChangePasswordRequest,
     responses(
         (status = 200, description = "Password updated", body = MessageResponse),
@@ -558,7 +561,7 @@ async fn change_password_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/password-reset/request",
-    tag = "Auth",
+    tag = "Auth - Password",
     request_body = PasswordResetRequestBody,
     responses(
         (status = 200, description = "Password reset token issued", body = PasswordResetTokenResponse),
@@ -591,7 +594,7 @@ async fn password_reset_request_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/password-reset/confirm",
-    tag = "Auth",
+    tag = "Auth - Password",
     request_body = PasswordResetConfirmBody,
     responses(
         (status = 200, description = "Password reset completed", body = MessageResponse),
@@ -633,7 +636,7 @@ async fn password_reset_confirm_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/roles/assign",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     request_body = AssignRoleRequest,
     responses(
         (status = 200, description = "Role assigned to user", body = MessageResponse),
@@ -664,7 +667,7 @@ async fn assign_role_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/users/{id}/permissions",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     params(
         ("id" = i64, Path, description = "User ID")
     ),
@@ -726,7 +729,7 @@ struct MenuListQuery {
 #[utoipa::path(
     get,
     path = "/api/v1/auth/menus",
-    tag = "Auth",
+    tag = "Auth - Menus",
     responses(
         (status = 200, description = "Accessible menus (tree with submenus) from JWT Bearer token", body = UserMenusResponse),
         (status = 401, description = "Missing or invalid Bearer token", body = AppErrorSchema)
@@ -751,7 +754,7 @@ async fn get_my_menus_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/menus/all",
-    tag = "Auth",
+    tag = "Auth - Menus",
     params(MenuListQuery),
     responses(
         (status = 200, description = "List all menus for maintenance (Admin only). Flat by default, tree when ?tree=true", body = Vec<MenuItem>),
@@ -776,7 +779,7 @@ async fn list_menus_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/menus/tree",
-    tag = "Auth",
+    tag = "Auth - Menus",
     responses(
         (status = 200, description = "List all menus as nested tree (Admin only)", body = Vec<MenuItem>),
         (status = 401, description = "Missing or invalid Bearer token", body = AppErrorSchema),
@@ -795,7 +798,7 @@ async fn list_menu_tree_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/menus/{id}",
-    tag = "Auth",
+    tag = "Auth - Menus",
     params(("id" = i16, Path, description = "Menu ID")),
     responses(
         (status = 200, description = "Get menu by ID (Admin only)", body = MenuItem),
@@ -823,7 +826,7 @@ async fn get_menu_by_id_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/menus",
-    tag = "Auth",
+    tag = "Auth - Menus",
     request_body = UpsertMenuRequest,
     responses(
         (status = 200, description = "Menu created or updated by code (Admin only). Supports parent_id for submenus.", body = MenuItem),
@@ -847,7 +850,7 @@ async fn upsert_menu_handler(
 #[utoipa::path(
     patch,
     path = "/api/v1/auth/menus/{id}",
-    tag = "Auth",
+    tag = "Auth - Menus",
     params(("id" = i16, Path, description = "Menu ID")),
     request_body = UpdateMenuRequest,
     responses(
@@ -878,7 +881,7 @@ async fn update_menu_handler(
 #[utoipa::path(
     delete,
     path = "/api/v1/auth/menus/{id}",
-    tag = "Auth",
+    tag = "Auth - Menus",
     params(("id" = i16, Path, description = "Menu ID")),
     responses(
         (status = 200, description = "Menu deleted (Admin only). Child menus become root menus.", body = MessageResponse),
@@ -912,7 +915,7 @@ async fn delete_menu_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/roles/menus",
-    tag = "Auth",
+    tag = "Auth - Menus",
     request_body = AssignRoleMenusRequest,
     responses(
         (status = 200, description = "Menus assigned to role (Admin only)", body = MessageResponse),
@@ -941,6 +944,10 @@ async fn assign_role_menus_handler(
 struct UserListQuery {
     search: Option<String>,
     is_active: Option<bool>,
+    #[param(minimum = 1)]
+    page: Option<u32>,
+    #[param(minimum = 1, maximum = 100)]
+    per_page: Option<u32>,
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
@@ -953,7 +960,7 @@ struct AuditLogQuery {
 #[utoipa::path(
     post,
     path = "/api/v1/auth/verify/resend",
-    tag = "Auth",
+    tag = "Auth - Registration & Verification",
     request_body = ResendVerificationRequest,
     responses(
         (status = 200, description = "Verification token resent", body = ResendVerificationResponse),
@@ -974,7 +981,7 @@ async fn resend_verification_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/me",
-    tag = "Auth",
+    tag = "Auth - Profile & Sessions",
     responses(
         (status = 200, description = "Current authenticated user profile", body = MeResponse),
         (status = 401, description = "Unauthorized", body = AppErrorSchema)
@@ -991,7 +998,7 @@ async fn me_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/sessions",
-    tag = "Auth",
+    tag = "Auth - Profile & Sessions",
     responses(
         (status = 200, description = "User sessions", body = Vec<UserSessionItem>),
         (status = 401, description = "Unauthorized", body = AppErrorSchema)
@@ -1008,7 +1015,7 @@ async fn list_sessions_handler(
 #[utoipa::path(
     delete,
     path = "/api/v1/auth/sessions/{id}",
-    tag = "Auth",
+    tag = "Auth - Profile & Sessions",
     params(("id" = String, Path, description = "Session UUID")),
     responses(
         (status = 200, description = "Session revoked", body = MessageResponse),
@@ -1036,10 +1043,10 @@ async fn revoke_session_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/users",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     params(UserListQuery),
     responses(
-        (status = 200, description = "List users (Admin only)", body = Vec<AdminUserItem>),
+        (status = 200, description = "Paginated list of users (Admin only)", body = PaginatedUsersResponse),
         (status = 401, description = "Unauthorized", body = AppErrorSchema),
         (status = 403, description = "Forbidden", body = AppErrorSchema)
     )
@@ -1047,17 +1054,32 @@ async fn revoke_session_handler(
 async fn list_users_handler(
     State(pool): State<Pool<Postgres>>,
     Extension(claims): Extension<JwtClaims>,
+    req_headers: axum::http::HeaderMap,
     Query(q): Query<UserListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
     require_admin_claims(&claims)?;
-    let res = list_users(&pool, q.search.as_deref(), q.is_active).await?;
-    Ok((StatusCode::OK, Json(res)).into_response())
+    let res = list_users(&pool, q.search.as_deref(), q.is_active, q.page, q.per_page).await?;
+
+    let mut extra_params = Vec::new();
+    if let Some(s) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        extra_params.push(("search", s.to_string()));
+    }
+    if let Some(active) = q.is_active {
+        extra_params.push(("is_active", active.to_string()));
+    }
+
+    Ok(paginated_json_response(
+        &req_headers,
+        "/api/v1/auth/users",
+        &extra_params,
+        &res,
+    ))
 }
 
 #[utoipa::path(
     patch,
     path = "/api/v1/auth/users/{id}/status",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     params(("id" = i64, Path, description = "User ID")),
     request_body = UpdateUserStatusRequest,
     responses(
@@ -1081,7 +1103,7 @@ async fn update_user_status_handler(
 #[utoipa::path(
     delete,
     path = "/api/v1/auth/users/{id}",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     params(("id" = i64, Path, description = "User ID")),
     responses(
         (status = 200, description = "User soft deleted (Admin only)", body = MessageResponse),
@@ -1109,7 +1131,7 @@ async fn soft_delete_user_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/roles",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     responses(
         (status = 200, description = "List roles (Admin only)", body = Vec<RoleItem>),
         (status = 401, description = "Unauthorized", body = AppErrorSchema),
@@ -1128,7 +1150,7 @@ async fn list_roles_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/permissions",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     responses(
         (status = 200, description = "List permissions (Admin only)", body = Vec<PermissionItem>),
         (status = 401, description = "Unauthorized", body = AppErrorSchema),
@@ -1147,7 +1169,7 @@ async fn list_permissions_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/auth/roles/{id}/permissions",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     params(("id" = i16, Path, description = "Role ID")),
     request_body = AssignRolePermissionsRequest,
     responses(
@@ -1177,7 +1199,7 @@ async fn assign_role_permissions_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/auth/audit-logs",
-    tag = "Auth",
+    tag = "Auth - RBAC & Admin",
     params(AuditLogQuery),
     responses(
         (status = 200, description = "List auth audit logs (Admin only)", body = Vec<AuditLogItem>),

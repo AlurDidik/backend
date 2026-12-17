@@ -61,7 +61,8 @@ pub struct PublicStatusQuery {
         AppErrorSchema,
     )),
     tags(
-        (name = "PPDB Public", description = "Public PPDB (Penerimaan Siswa Baru) journey endpoints without authentication")
+        (name = "PPDB Public - Reference", description = "Public reference data for PPDB (years, grade levels, periods, quotas)"),
+        (name = "PPDB Public - Registration", description = "Public PPDB registration, document upload, and status check")
     ),
     info(
         title = "AlurDidik PPDB Public API",
@@ -117,7 +118,7 @@ pub fn ppdb_public_swagger() -> SwaggerUi {
 #[utoipa::path(
     get,
     path = "/api/v1/public/ppdb/academic-years",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Reference",
     responses(
         (status = 200, description = "Active academic years for PPDB registration", body = Vec<AcademicYearItem>),
         (status = 429, description = "Rate limit exceeded (try again after retry_after_seconds)", body = AppErrorSchema),
@@ -134,7 +135,7 @@ async fn list_public_academic_years_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/public/ppdb/grade-levels",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Reference",
     responses(
         (status = 200, description = "Available grade levels for PPDB registration", body = Vec<GradeLevelItem>),
         (status = 429, description = "Rate limit exceeded (try again after retry_after_seconds)", body = AppErrorSchema),
@@ -151,7 +152,7 @@ async fn list_public_grade_levels_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/public/ppdb/periods",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Reference",
     params(PublicPeriodQuery),
     responses(
         (status = 200, description = "Active PPDB admission periods", body = Vec<AdmissionPeriodItem>),
@@ -170,7 +171,7 @@ async fn list_public_periods_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/public/ppdb/periods/{id}/quotas",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Reference",
     params(("id" = i64, Path, description = "Admission period ID")),
     responses(
         (status = 200, description = "Active PPDB quotas for the period", body = Vec<AdmissionQuotaItem>),
@@ -189,7 +190,7 @@ async fn list_public_quotas_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/public/ppdb/admissions",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Registration",
     request_body = RegisterAdmission,
     responses(
         (status = 201, description = "PPDB registration submitted", body = AdmissionResponse),
@@ -209,7 +210,7 @@ async fn register_public_ppdb_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/public/ppdb/admissions/{id}/documents",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Registration",
     params(("id" = i64, Path, description = "Admission ID")),
     request_body = AdmissionDocumentRequest,
     responses(
@@ -232,7 +233,7 @@ async fn upload_public_ppdb_document_handler(
 #[utoipa::path(
     post,
     path = "/api/v1/public/ppdb/registrations/{registration_number}/documents",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Registration",
     params(("registration_number" = String, Path, description = "PPDB registration number (e.g. PPDB-XXXXXXXX)")),
     request_body = AdmissionDocumentRequest,
     responses(
@@ -256,7 +257,7 @@ async fn upload_public_ppdb_document_by_reg_handler(
 #[utoipa::path(
     get,
     path = "/api/v1/public/ppdb/status",
-    tag = "PPDB Public",
+    tag = "PPDB Public - Registration",
     params(PublicStatusQuery),
     responses(
         (status = 200, description = "PPDB registration status", body = PublicAdmissionStatusItem),

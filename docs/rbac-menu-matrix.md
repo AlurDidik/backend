@@ -1,0 +1,195 @@
+# RBAC, Menu & Submenu Matrix (AlurDidik)
+
+This document maps the current seeded **roles**, **permissions**, **menus/submenus**, and **sample users** in `auth_schema`.
+
+> Source of truth (seed): `migrations/20240101006_seed_menu_matrix_and_users.sql`  
+> Submenu support migration: `migrations/20240101005_menu_submenus_and_crud.sql`  
+> Unified API docs: `/docs` (Swagger) / `/api-docs/openapi.json`
+
+## 1) Roles
+
+| Code | Name | Description |
+|---|---|---|
+| `ADMIN` | Administrator | Full system access and IAM management |
+| `OPERATOR` | Academic Operator | Manages PPDB, admissions, and academic records |
+| `TEACHER` | Teacher | Subject teacher with grading access |
+| `HOMEROOM_TEACHER` | Homeroom Teacher | Manages class reports and student promotion decisions |
+| `STUDENT` | Student | Student portal access |
+| `GUARDIAN` | Guardian / Parent | Parent/guardian portal access |
+| `APPLICANT` | PPDB Applicant | Prospective student registering through PPDB |
+
+## 2) Menu / Submenu Structure
+
+Legend:
+- **Top-level menu** = no parent
+- **Submenu** = indented under its parent
+
+| Menu Group | Menu / Submenu (code) | Path | Lucide Icon | Parent |
+|---|---|---|---|---|
+| Administrasi | `admin_roles` (Kelola Role) | `/admin/roles` | `shield` | - |
+| Administrasi | ↳ `admin_users` (Manajemen User) | `/admin/users` | `users` | `admin_roles` |
+| Administrasi | ↳ `admin_permissions` (Matrix Permission) | `/admin/permissions` | `key-round` | `admin_roles` |
+| Administrasi | ↳ `admin_audit_logs` (Audit Log) | `/admin/audit-logs` | `scroll-text` | `admin_roles` |
+| Administrasi | ↳ `admin_menus` (Manajemen Menu) | `/admin/menus` | `list-tree` | `admin_roles` |
+| Administrasi | ↳ `admin_sessions` (Sesi Aktif) | `/admin/sessions` | `monitor-smartphone` | `admin_roles` |
+| Administrasi | ↳ `admin_settings` (Pengaturan Sistem) | `/admin/settings` | `settings` | `admin_roles` |
+| Akademik | `academic_years` (Tahun Ajaran & Periode) | `/akademik/tahun-ajaran` | `calendar` | - |
+| Akademik | ↳ `academic_terms` (Tahun Ajaran & Term) | `/akademik/term` | `calendar-days` | `academic_years` |
+| Akademik | ↳ `grade_levels` (Tingkat / Jenjang Kelas) | `/akademik/jenjang` | `layers` | `academic_years` |
+| Akademik | ↳ `subjects` (Mata Pelajaran) | `/akademik/mapel` | `book-copy` | `academic_years` |
+| Akademik | ↳ `teaching_assignments` (Penugasan Mengajar) | `/akademik/penugasan` | `clipboard-list` | `academic_years` |
+| Akademik | `class_rooms` (Rombongan Belajar) | `/kelas` | `school` | - |
+| Akademik | ↳ `students` (Data Siswa) | `/siswa` | `users` | `class_rooms` |
+| Akademik | ↳ `teachers` (Data Guru) | `/guru` | `graduation-cap` | `class_rooms` |
+| Akademik | ↳ `class_schedule` (Jadwal & Kapasitas Kelas) | `/kelas/kapasitas` | `layout-grid` | `class_rooms` |
+| Akademik | ↳ `class_auto_assign` (Penempatan Kelas Otomatis) | `/kelas/penempatan` | `wand-sparkles` | `class_rooms` |
+| Akademik | `my_class_info` (Kelas & Pengajar) | `/siswa/kelas` | `school` | - |
+| Akademik | ↳ `my_schedule` (Jadwal Pelajaran) | `/siswa/jadwal` | `calendar-clock` | `my_class_info` |
+| Akademik | ↳ `my_attendance` (Riwayat Kehadiran) | `/siswa/kehadiran` | `calendar-check` | `my_class_info` |
+| Akademik | `my_grades` (Progres Nilai) | `/siswa/nilai` | `chart-bar` | - |
+| Akademik | `my_reports` (Rapor Digital) | `/siswa/rapor` | `file-text` | - |
+| Evaluasi | `reports` (Rapor & Kelulusan) | `/rapor` | `file-text` | - |
+| Evaluasi | ↳ `report_calculation` (Kalkulasi Rapor) | `/rapor/kalkulasi` | `calculator` | `reports` |
+| Evaluasi | ↳ `report_attendance` (Input Kehadiran Rapor) | `/rapor/kehadiran` | `calendar-check-2` | `reports` |
+| Evaluasi | ↳ `report_publish` (Publish Rapor) | `/rapor/publish` | `send` | `reports` |
+| Kepegawaian | `teacher_recruitment` (Rekrutmen Guru) | `/rekrutmen-guru` | `briefcase` | - |
+| Kepegawaian | ↳ `teacher_vacancies` (Lowongan Guru) | `/rekrutmen-guru/lowongan` | `megaphone` | `teacher_recruitment` |
+| Kepegawaian | ↳ `teacher_applications` (Lamaran Guru) | `/rekrutmen-guru/lamaran` | `inbox` | `teacher_recruitment` |
+| PPDB | ↳ `ppdb_registration` (Pendaftaran PPDB) | `/ppdb/daftar` | `user-plus` | `ppdb` |
+| PPDB | ↳ `ppdb_status` (Status Seleksi PPDB) | `/ppdb/status` | `circle-check` | `ppdb` |
+| Pemantauan | `child_progress` (Progres Belajar Anak) | `/wali/progres` | `chart-bar` | - |
+| Pemantauan | ↳ `child_attendance` (Kehadiran Anak) | `/wali/kehadiran` | `calendar-check` | `child_progress` |
+| Pemantauan | `child_reports` (Rapor Anak) | `/wali/rapor` | `file-text` | - |
+| Penerimaan | `ppdb` (Penerimaan Siswa (PPDB)) | `/ppdb` | `user-plus` | - |
+| Penerimaan | ↳ `ppdb_periods` (Periode & Kuota PPDB) | `/ppdb/periode` | `calendar-range` | `ppdb` |
+| Penerimaan | ↳ `ppdb_applications` (Daftar Pendaftar) | `/ppdb/pendaftar` | `file-input` | `ppdb` |
+| Penerimaan | ↳ `ppdb_documents` (Verifikasi Dokumen) | `/ppdb/dokumen` | `file-check-2` | `ppdb` |
+| Penerimaan | ↳ `ppdb_enrollments` (Daftar Ulang & Penempatan) | `/ppdb/daftar-ulang` | `user-check` | `ppdb` |
+| Penerimaan | `transfers` (Siswa Pindahan (Mutasi)) | `/mutasi` | `arrow-left-right` | - |
+| Penerimaan | ↳ `transfers_requests` (Pengajuan Mutasi) | `/mutasi/pengajuan` | `arrow-right-left` | `transfers` |
+| Penerimaan | ↳ `transfers_conversions` (Konversi Nilai Mutasi) | `/mutasi/konversi` | `file-diff` | `transfers` |
+| Pengajaran | `my_classes` (Kelas Ampuan) | `/kelas-ampuan` | `book-open` | - |
+| Pengajaran | ↳ `my_teaching_schedule` (Jadwal Mengajar) | `/kelas-ampuan/jadwal` | `clock` | `my_classes` |
+| Penilaian | `grade_components` (Komponen Penilaian) | `/penilaian/komponen` | `sliders-horizontal` | - |
+| Penilaian | `student_grades` (Input Nilai Siswa) | `/penilaian/nilai` | `clipboard-check` | - |
+| Penilaian | ↳ `subject_summaries` (Rekap Nilai Mapel) | `/penilaian/rekap` | `chart-column` | `student_grades` |
+| Perwalian | `homeroom_class` (Kelas Perwalian) | `/wali-kelas` | `users` | - |
+| Perwalian | `attendance` (Rekap Absensi) | `/wali-kelas/absensi` | `calendar-check` | - |
+| Perwalian | ↳ `student_promotions` (Kenaikan & Kelulusan) | `/wali-kelas/kenaikan` | `award` | `homeroom_class` |
+| Umum | `dashboard` (Dashboard) | `/dashboard` | `layout-dashboard` | - |
+| Umum | `notifications` (Notifikasi) | `/notifikasi` | `bell` | - |
+| Umum | `account` (Pengaturan Akun) | `/akun` | `user-cog` | - |
+
+## 3) Role -> Menu Access Matrix
+
+`Y` = role has menu access (via `auth_schema.role_menus`)
+
+| Menu Code | ADMIN | OPERATOR | TEACHER | HOMEROOM_TEACHER | STUDENT | GUARDIAN | APPLICANT |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `dashboard` | Y | Y | Y | Y | Y | Y | Y |
+| `notifications` | Y | Y | Y | Y | Y | Y | Y |
+| `account` | Y | Y | Y | Y | Y | Y | Y |
+| `admin_roles` | Y | - | - | - | - | - | - |
+| `admin_users` | Y | - | - | - | - | - | - |
+| `admin_permissions` | Y | - | - | - | - | - | - |
+| `admin_audit_logs` | Y | - | - | - | - | - | - |
+| `admin_menus` | Y | - | - | - | - | - | - |
+| `admin_sessions` | Y | - | - | - | - | - | - |
+| `admin_settings` | Y | - | - | - | - | - | - |
+| `academic_years` | Y | Y | - | - | - | - | - |
+| `academic_terms` | Y | Y | - | - | - | - | - |
+| `grade_levels` | Y | Y | - | - | - | - | - |
+| `subjects` | Y | Y | - | - | - | - | - |
+| `teaching_assignments` | Y | Y | - | - | - | - | - |
+| `class_rooms` | Y | Y | - | - | - | - | - |
+| `students` | Y | Y | - | - | - | - | - |
+| `teachers` | Y | Y | - | - | - | - | - |
+| `class_schedule` | Y | Y | - | - | - | - | - |
+| `class_auto_assign` | Y | Y | - | - | - | - | - |
+| `ppdb` | Y | Y | - | - | - | - | Y |
+| `ppdb_periods` | Y | Y | - | - | - | - | - |
+| `ppdb_applications` | Y | Y | - | - | - | - | - |
+| `ppdb_documents` | Y | Y | - | - | - | - | - |
+| `ppdb_enrollments` | Y | Y | - | - | - | - | - |
+| `ppdb_registration` | - | - | - | - | - | - | Y |
+| `ppdb_status` | - | - | - | - | - | - | Y |
+| `transfers` | Y | Y | - | - | - | - | - |
+| `transfers_requests` | Y | Y | - | - | - | - | - |
+| `transfers_conversions` | Y | Y | - | - | - | - | - |
+| `teacher_recruitment` | Y | Y | - | - | - | - | - |
+| `teacher_vacancies` | Y | Y | - | - | - | - | - |
+| `teacher_applications` | Y | Y | - | - | - | - | - |
+| `my_classes` | - | - | Y | Y | - | - | - |
+| `my_teaching_schedule` | - | - | Y | Y | - | - | - |
+| `grade_components` | - | - | Y | - | - | - | - |
+| `student_grades` | - | - | Y | Y | - | - | - |
+| `subject_summaries` | - | - | Y | Y | - | - | - |
+| `homeroom_class` | - | - | - | Y | - | - | - |
+| `attendance` | - | - | - | Y | - | - | - |
+| `student_promotions` | - | - | - | Y | - | - | - |
+| `reports` | Y | - | - | Y | - | - | - |
+| `report_calculation` | Y | - | - | Y | - | - | - |
+| `report_attendance` | Y | - | - | Y | - | - | - |
+| `report_publish` | Y | - | - | Y | - | - | - |
+| `my_class_info` | - | - | - | - | Y | - | - |
+| `my_grades` | - | - | - | - | Y | - | - |
+| `my_reports` | - | - | - | - | Y | - | - |
+| `my_schedule` | - | - | - | - | Y | - | - |
+| `my_attendance` | - | - | - | - | Y | - | - |
+| `child_progress` | - | - | - | - | - | Y | - |
+| `child_reports` | - | - | - | - | - | Y | - |
+| `child_attendance` | - | - | - | - | - | Y | - |
+
+## 4) Permission Matrix (Optimized Baseline)
+
+`Y` = role has permission (via `auth_schema.role_permissions`)
+
+| Permission Code | ADMIN | OPERATOR | TEACHER | HOMEROOM_TEACHER | STUDENT | GUARDIAN | APPLICANT |
+|---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
+| `academic.master.manage` | Y | Y | - | - | - | - | - |
+| `academic.master.read` | Y | Y | Y | Y | - | - | - |
+| `admission.manage` | Y | Y | - | - | - | - | - |
+| `admission.read` | Y | Y | - | - | - | - | - |
+| `auth.audit.read` | Y | - | - | - | - | - | - |
+| `auth.menus.manage` | Y | - | - | - | - | - | - |
+| `auth.permissions.manage` | Y | - | - | - | - | - | - |
+| `auth.permissions.read` | Y | - | - | - | - | - | - |
+| `auth.roles.manage` | Y | - | - | - | - | - | - |
+| `auth.roles.read` | Y | - | - | - | - | - | - |
+| `auth.users.manage` | Y | - | - | - | - | - | - |
+| `auth.users.read` | Y | - | - | - | - | - | - |
+| `grading.manage` | Y | - | Y | Y | - | - | - |
+| `grading.read` | Y | - | Y | Y | - | - | - |
+| `guardian.child.read` | Y | - | - | - | - | Y | - |
+| `ppdb.public.apply` | Y | - | - | - | - | - | Y |
+| `report.manage` | Y | - | - | Y | - | - | - |
+| `report.read` | Y | Y | Y | Y | Y | Y | - |
+| `student.self.read` | Y | - | - | - | Y | - | - |
+| `teacher_recruitment.manage` | Y | Y | - | - | - | - | - |
+| `teacher_recruitment.read` | Y | Y | - | - | - | - | - |
+| `transfer.manage` | Y | Y | - | - | - | - | - |
+| `transfer.read` | Y | Y | - | - | - | - | - |
+
+## 5) Sample Users (DEV Seed)
+
+All seeded users below use password: `Password123!` (development only).
+
+| Username | Full Name | Roles | Intended Use |
+|---|---|---|---|
+| `admin` | Administrator | `ADMIN` | Full admin / IAM / all modules |
+| `operator` | Operator Akademik | `OPERATOR` | PPDB, transfers, recruitment, master data ops |
+| `teacher1` | Guru Satu | `TEACHER` | Teaching, grading input |
+| `wali1` | Wali Kelas Satu | `HOMEROOM_TEACHER`, `TEACHER` | Homeroom + teaching/grading/report publish |
+| `student1` | Siswa Satu | `STUDENT` | Student self-service menus |
+| `guardian1` | Orang Tua Satu | `GUARDIAN` | Guardian monitoring menus |
+| `applicant1` | Pendaftar PPDB Satu | `APPLICANT` | PPDB registration/status |
+| `guru` | *(existing local user)* | `APPLICANT`, `TEACHER` | Existing local account (role mapping adjusted) |
+| `testagent01` | *(existing local user)* | `APPLICANT` | Existing local account |
+
+## 6) Notes / Maintenance
+
+- This is a **menu visibility + permission baseline**. Endpoint-level authorization may still need explicit checks depending on handler implementation.
+- Re-apply/update seed:
+  - `migrations/20240101005_menu_submenus_and_crud.sql` (submenu column)
+  - `migrations/20240101006_seed_menu_matrix_and_users.sql` (menu/permission/user seed)
+- If frontend consumes `/api/v1/auth/menus` or `/api/v1/auth/menus/tree`, the submenu structure is available via `parent_id`.

@@ -111,10 +111,13 @@ pub struct AssignRoleMenusRequest {
 }
 
 fn build_menu_tree(flat: Vec<MenuItem>) -> Vec<MenuItem> {
+    let present_ids: std::collections::HashSet<i16> = flat.iter().map(|m| m.id).collect();
     let mut children_map: HashMap<Option<i16>, Vec<MenuItem>> = HashMap::new();
     for mut item in flat {
         item.children.clear();
-        children_map.entry(item.parent_id).or_default().push(item);
+        // Promote orphaned submenus (whose parent is inactive or not assigned to the user's roles) to root.
+        let effective_parent = item.parent_id.filter(|pid| present_ids.contains(pid));
+        children_map.entry(effective_parent).or_default().push(item);
     }
 
     fn attach(
@@ -1057,4 +1060,39 @@ pub async fn record_audit_log(
     .await
     .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample_menu(id: i16, parent_id: Option<i16>, code: &str, sort_order: i16) -> MenuItem {
+        MenuItem {
+            id,
+            parent_id,
+            code: code.to_string(),
+            label: code.to_string(),
+            path: format!("/{code}"),
+            icon: "circle".to_string(),
+            group: "Umum".to_string(),
+            sort_order,
+            is_active: true,
+            children: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn build_menu_tree_nests_children_and_promotes_orphans() {
+        let tree = build_menu_tree(vec![
+            sample_menu(1, None, "ppdb", 10),
+            sample_menu(2, Some(1), "ppdb_periods", 11),
+            sample_menu(3, Some(99), "orphan_submenu", 20),
+        ]);
+
+        assert_eq!(tree.len(), 2);
+        assert_eq!(tree[0].code, "ppdb");
+        assert_eq!(tree[0].children.len(), 1);
+        assert_eq!(tree[0].children[0].code, "ppdb_periods");
+        assert_eq!(tree[1].code, "orphan_submenu");
+    }
 }
