@@ -47,7 +47,11 @@ Legend:
 | Akademik | ↳ `my_schedule` (Jadwal Pelajaran) | `/siswa/jadwal` | `calendar-clock` | `my_class_info` |
 | Akademik | ↳ `my_attendance` (Riwayat Kehadiran) | `/siswa/kehadiran` | `calendar-check` | `my_class_info` |
 | Akademik | `my_grades` (Progres Nilai) | `/siswa/nilai` | `chart-bar` | - |
+| Akademik | ↳ `my_grades_assignments` (Nilai Tugas & Ujian) | `/siswa/nilai/tugas` | `file-spreadsheet` | `my_grades` |
+| Akademik | ↳ `my_grades_transcript` (Rekap Nilai Semester) | `/siswa/nilai/rekap` | `award` | `my_grades` |
 | Akademik | `my_reports` (Rapor Digital) | `/siswa/rapor` | `file-text` | - |
+| Akademik | ↳ `my_reports_history` (Arsip Rapor) | `/siswa/rapor/arsip` | `archive` | `my_reports` |
+| Akademik | ↳ `my_reports_download` (Unduh Rapor PDF) | `/siswa/rapor/unduh` | `download` | `my_reports` |
 | Evaluasi | `reports` (Rapor & Kelulusan) | `/rapor` | `file-text` | - |
 | Evaluasi | ↳ `report_calculation` (Kalkulasi Rapor) | `/rapor/kalkulasi` | `calculator` | `reports` |
 | Evaluasi | ↳ `report_attendance` (Input Kehadiran Rapor) | `/rapor/kehadiran` | `calendar-check-2` | `reports` |
@@ -60,6 +64,8 @@ Legend:
 | Pemantauan | `child_progress` (Progres Belajar Anak) | `/wali/progres` | `chart-bar` | - |
 | Pemantauan | ↳ `child_attendance` (Kehadiran Anak) | `/wali/kehadiran` | `calendar-check` | `child_progress` |
 | Pemantauan | `child_reports` (Rapor Anak) | `/wali/rapor` | `file-text` | - |
+| Pemantauan | ↳ `child_reports_summary` (Ringkasan Capaian) | `/wali/rapor/ringkasan` | `chart-line` | `child_reports` |
+| Pemantauan | ↳ `child_reports_download` (Unduh Rapor Anak) | `/wali/rapor/unduh` | `download` | `child_reports` |
 | Penerimaan | `ppdb` (Penerimaan Siswa (PPDB)) | `/ppdb` | `user-plus` | - |
 | Penerimaan | ↳ `ppdb_periods` (Periode & Kuota PPDB) | `/ppdb/periode` | `calendar-range` | `ppdb` |
 | Penerimaan | ↳ `ppdb_applications` (Daftar Pendaftar) | `/ppdb/pendaftar` | `file-input` | `ppdb` |
@@ -71,14 +77,24 @@ Legend:
 | Pengajaran | `my_classes` (Kelas Ampuan) | `/kelas-ampuan` | `book-open` | - |
 | Pengajaran | ↳ `my_teaching_schedule` (Jadwal Mengajar) | `/kelas-ampuan/jadwal` | `clock` | `my_classes` |
 | Penilaian | `grade_components` (Komponen Penilaian) | `/penilaian/komponen` | `sliders-horizontal` | - |
+| Penilaian | ↳ `grade_components_weights` (Bobot Penilaian) | `/penilaian/komponen/bobot` | `scale` | `grade_components` |
+| Penilaian | ↳ `grade_components_rubrics` (Rubrik & KKM) | `/penilaian/komponen/rubrik` | `list-checks` | `grade_components` |
 | Penilaian | `student_grades` (Input Nilai Siswa) | `/penilaian/nilai` | `clipboard-check` | - |
 | Penilaian | ↳ `subject_summaries` (Rekap Nilai Mapel) | `/penilaian/rekap` | `chart-column` | `student_grades` |
 | Perwalian | `homeroom_class` (Kelas Perwalian) | `/wali-kelas` | `users` | - |
-| Perwalian | `attendance` (Rekap Absensi) | `/wali-kelas/absensi` | `calendar-check` | - |
 | Perwalian | ↳ `student_promotions` (Kenaikan & Kelulusan) | `/wali-kelas/kenaikan` | `award` | `homeroom_class` |
+| Perwalian | `attendance` (Rekap Absensi) | `/wali-kelas/absensi` | `calendar-check` | - |
+| Perwalian | ↳ `attendance_daily` (Input Absensi Harian) | `/wali-kelas/absensi/harian` | `calendar-plus` | `attendance` |
+| Perwalian | ↳ `attendance_recap` (Rekap Ketidakhadiran) | `/wali-kelas/absensi/rekap` | `clipboard-list` | `attendance` |
 | Umum | `dashboard` (Dashboard) | `/dashboard` | `layout-dashboard` | - |
+| Umum | ↳ `dashboard_overview` (Ringkasan) | `/dashboard/ringkasan` | `activity` | `dashboard` |
+| Umum | ↳ `dashboard_announcements` (Pengumuman) | `/dashboard/pengumuman` | `megaphone` | `dashboard` |
 | Umum | `notifications` (Notifikasi) | `/notifikasi` | `bell` | - |
+| Umum | ↳ `notifications_unread` (Belum Dibaca) | `/notifikasi/belum-dibaca` | `bell-dot` | `notifications` |
+| Umum | ↳ `notifications_preferences` (Preferensi Notifikasi) | `/notifikasi/preferensi` | `sliders-horizontal` | `notifications` |
 | Umum | `account` (Pengaturan Akun) | `/akun` | `user-cog` | - |
+| Umum | ↳ `account_profile` (Profil Saya) | `/akun/profil` | `user` | `account` |
+| Umum | ↳ `account_security` (Keamanan & Password) | `/akun/keamanan` | `lock` | `account` |
 
 ## 3) Role -> Menu Access Matrix
 
@@ -87,8 +103,14 @@ Legend:
 | Menu Code | ADMIN | OPERATOR | TEACHER | HOMEROOM_TEACHER | STUDENT | GUARDIAN | APPLICANT |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `dashboard` | Y | Y | Y | Y | Y | Y | Y |
+| `dashboard_overview` | Y | Y | Y | Y | Y | Y | Y |
+| `dashboard_announcements` | Y | Y | Y | Y | Y | Y | Y |
 | `notifications` | Y | Y | Y | Y | Y | Y | Y |
+| `notifications_unread` | Y | Y | Y | Y | Y | Y | Y |
+| `notifications_preferences` | Y | Y | Y | Y | Y | Y | Y |
 | `account` | Y | Y | Y | Y | Y | Y | Y |
+| `account_profile` | Y | Y | Y | Y | Y | Y | Y |
+| `account_security` | Y | Y | Y | Y | Y | Y | Y |
 | `admin_roles` | Y | - | - | - | - | - | - |
 | `admin_users` | Y | - | - | - | - | - | - |
 | `admin_permissions` | Y | - | - | - | - | - | - |
@@ -122,10 +144,14 @@ Legend:
 | `my_classes` | - | - | Y | Y | - | - | - |
 | `my_teaching_schedule` | - | - | Y | Y | - | - | - |
 | `grade_components` | - | - | Y | - | - | - | - |
+| `grade_components_weights` | - | - | Y | - | - | - | - |
+| `grade_components_rubrics` | - | - | Y | - | - | - | - |
 | `student_grades` | - | - | Y | Y | - | - | - |
 | `subject_summaries` | - | - | Y | Y | - | - | - |
 | `homeroom_class` | - | - | - | Y | - | - | - |
 | `attendance` | - | - | - | Y | - | - | - |
+| `attendance_daily` | - | - | - | Y | - | - | - |
+| `attendance_recap` | - | - | - | Y | - | - | - |
 | `student_promotions` | - | - | - | Y | - | - | - |
 | `reports` | Y | - | - | Y | - | - | - |
 | `report_calculation` | Y | - | - | Y | - | - | - |
@@ -133,11 +159,17 @@ Legend:
 | `report_publish` | Y | - | - | Y | - | - | - |
 | `my_class_info` | - | - | - | - | Y | - | - |
 | `my_grades` | - | - | - | - | Y | - | - |
+| `my_grades_assignments` | - | - | - | - | Y | - | - |
+| `my_grades_transcript` | - | - | - | - | Y | - | - |
 | `my_reports` | - | - | - | - | Y | - | - |
+| `my_reports_history` | - | - | - | - | Y | - | - |
+| `my_reports_download` | - | - | - | - | Y | - | - |
 | `my_schedule` | - | - | - | - | Y | - | - |
 | `my_attendance` | - | - | - | - | Y | - | - |
 | `child_progress` | - | - | - | - | - | Y | - |
 | `child_reports` | - | - | - | - | - | Y | - |
+| `child_reports_summary` | - | - | - | - | - | Y | - |
+| `child_reports_download` | - | - | - | - | - | Y | - |
 | `child_attendance` | - | - | - | - | - | Y | - |
 
 ## 4) Permission Matrix (Optimized Baseline)

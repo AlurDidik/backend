@@ -77,7 +77,7 @@ pub fn ppdb_public_router(pool: Pool<Postgres>) -> Router {
     let max_requests = std::env::var("PPDB_RATE_LIMIT_MAX_REQUESTS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(10);
+        .unwrap_or(30);
     let window_secs = std::env::var("PPDB_RATE_LIMIT_WINDOW_SECS")
         .ok()
         .and_then(|v| v.parse::<u64>().ok())

@@ -78,7 +78,7 @@ The HTTP server (`axum`) keeps Auth, Academic, and PPDB Public routes separated 
   - (plus the rest of the academic endpoints shown in Swagger)
 
 ### PPDB Public API (`/api/v1/public/ppdb`, tag: `PPDB Public`, no auth required, per-IP rate limited)
-  - Rate limit: default `10` requests / `60` seconds per client IP (`429 Too Many Requests` with `Retry-After` header, `retry_after_seconds`, and localized try-again message; `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` on allowed responses)
+  - Rate limit: default `30` requests / `60` seconds per client IP (`429 Too Many Requests` with `Retry-After` header, `retry_after_seconds`, and localized try-again message; `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` on allowed responses)
   - `GET /api/v1/public/ppdb/academic-years`
   - `GET /api/v1/public/ppdb/grade-levels`
   - `GET /api/v1/public/ppdb/periods`
@@ -100,12 +100,16 @@ Create a `.env` file in `backend/` (or export in your shell):
 ```env
 DATABASE_URL=postgresql://postgres:password@localhost:5432/alurdidik
 
+# Optional database bootstrap & mock data (set true for local/dev only)
+DB_RUN_SCHEMA_MIGRATIONS=false
+DB_ENABLE_MOCK_DATA=false
+
 # Optional rate limiting
-# Global rate limit (defaults: 20 requests / 60s)
-RATE_LIMIT_MAX_REQUESTS=20
+# Per-IP API rate limit (defaults: 120 requests / 60s; Swagger UI /docs is excluded)
+RATE_LIMIT_MAX_REQUESTS=120
 RATE_LIMIT_REFILL_SECS=60
-# Per-IP rate limit for /api/v1/public/ppdb/* (defaults: 10 requests / 60s)
-PPDB_RATE_LIMIT_MAX_REQUESTS=10
+# Per-IP rate limit for /api/v1/public/ppdb/* (defaults: 30 requests / 60s)
+PPDB_RATE_LIMIT_MAX_REQUESTS=30
 PPDB_RATE_LIMIT_WINDOW_SECS=60
 
 # Optional logging configuration (saved under <LOG_DIR>/<APP_NAME>/YYYY/MM/YYYY-MM-DD.log)

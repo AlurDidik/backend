@@ -56,14 +56,22 @@ fn jwt_and_password_helpers_roundtrip() {
 
     let session_id = Uuid::new_v4();
     let roles = vec!["ADMIN".to_string(), "TEACHER".to_string()];
-    let (token, expires_in) =
-        issue_access_token(42, "admin", "Admin AlurDidik", &roles, session_id)
-            .expect("issue access token");
+    let permissions = vec!["auth.users.read".to_string(), "grading.manage".to_string()];
+    let (token, expires_in) = issue_access_token(
+        42,
+        "admin",
+        "Admin AlurDidik",
+        &roles,
+        &permissions,
+        session_id,
+    )
+    .expect("issue access token");
     assert!(expires_in > 0);
 
     let claims = verify_access_token(&token).expect("verify access token");
     assert_eq!(claims.sub, 42);
     assert_eq!(claims.username, "admin");
     assert_eq!(claims.roles, roles);
+    assert_eq!(claims.permissions, permissions);
     assert_eq!(claims.sid, session_id.to_string());
 }

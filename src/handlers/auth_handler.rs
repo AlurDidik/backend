@@ -7,10 +7,9 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post},
 };
-use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Pool, Postgres};
-use utoipa::{IntoParams, OpenApi, ToSchema};
+use utoipa::OpenApi;
 use utoipa_swagger_ui::SwaggerUi;
 use uuid::Uuid;
 
@@ -18,78 +17,30 @@ use crate::auth::{
     AssignRoleMenusRequest, JwtClaims, LoginRequest, LoginResponse, MenuItem,
     PasswordResetTokenResponse, RegisterRequest, RegisterResponse, UpdateMenuRequest,
     UpsertMenuRequest, UserMenusResponse, assign_role, assign_role_menus, change_password,
-    confirm_password_reset, delete_menu, get_menu_by_id, get_menus_for_roles_db,
-    get_user_permissions, list_menu_tree, list_menus, login, logout_user, refresh_session,
-    register_user, request_password_reset, update_menu, upsert_menu, verify_access_token,
-    verify_account,
+    confirm_password_reset, delete_menu, ensure_active_session, get_menu_by_id,
+    get_menus_for_roles_db, get_user_permissions, list_menu_tree, list_menus, login, logout_user,
+    refresh_session, register_user, request_password_reset, update_menu, upsert_menu,
+    verify_access_token, verify_account,
 };
 use crate::auth_ops::{
-    AdminUserItem, AssignRolePermissionsRequest, AuditLogItem, MeResponse, PaginatedUsersResponse,
-    PermissionItem, ResendVerificationRequest, ResendVerificationResponse, RoleItem,
-    UpdateUserStatusRequest, UserSessionItem, assign_role_permissions, get_me, list_audit_logs,
-    list_permissions, list_roles, list_user_sessions, list_users, resend_verification_token,
-    revoke_user_session, soft_delete_user, update_user_status,
+    AdminUserItem, AssignRolePermissionsRequest, AuditLogItem, MeResponse,
+    PaginatedAuditLogsResponse, PaginatedSessionsResponse, PaginatedUsersResponse, PermissionItem,
+    ResendVerificationRequest, ResendVerificationResponse, RoleItem, UpdateUserStatusRequest,
+    UserSessionItem, assign_role_permissions, get_me, list_audit_logs, list_permissions,
+    list_roles, list_user_sessions, list_users, resend_verification_token, revoke_user_session,
+    soft_delete_user, update_user_status,
+};
+use crate::dtos::auth_dto::{
+    AssignRoleRequest, AuditLogQuery, ChangePasswordRequest, LogoutRequest, MenuListQuery,
+    PasswordResetConfirmBody, PasswordResetRequestBody, RefreshSessionRequest, SessionListQuery,
+    UserListQuery, UserPermissionsResponse, VerifyAccountRequest,
 };
 use crate::errors::{AppError, AppErrorSchema};
 use crate::routes::{ErrorResponse, MessageResponse};
+use crate::utils::auth_guard::{require_admin, require_permission};
 use crate::utils::pagination::{PaginationLinks, paginated_json_response};
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct VerifyAccountRequest {
-    pub token: String,
-    pub ip_address: Option<String>,
-    pub user_agent: Option<String>,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct RefreshSessionRequest {
-    pub refresh_token: String,
-    pub ip_address: Option<String>,
-    pub user_agent: Option<String>,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct LogoutRequest {
-    #[allow(dead_code)]
-    pub user_id: Option<i64>,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct ChangePasswordRequest {
-    #[allow(dead_code)]
-    pub user_id: Option<i64>,
-    pub current_password: String,
-    pub new_password: String,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct PasswordResetRequestBody {
-    pub identifier: String,
-    pub channel: String,
-    pub ip_address: Option<String>,
-    pub user_agent: Option<String>,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct PasswordResetConfirmBody {
-    pub token: String,
-    pub new_password: String,
-    pub ip_address: Option<String>,
-    pub user_agent: Option<String>,
-}
-
-#[derive(Debug, Deserialize, ToSchema)]
-pub struct AssignRoleRequest {
-    pub user_id: i64,
-    pub role_code: String,
-    pub assigned_by: Option<i64>,
-}
-
-#[derive(Debug, Serialize, ToSchema)]
-pub struct UserPermissionsResponse {
-    pub user_id: i64,
-    pub permissions: Vec<String>,
-}
+use crate::utils::rate_limit::{IpRateLimiter, ip_rate_limit_middleware};
+use crate::utils::validation::validate_password_strength;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -142,6 +93,7 @@ pub struct UserPermissionsResponse {
         UserPermissionsResponse,
         MeResponse,
         UserSessionItem,
+        PaginatedSessionsResponse,
         AdminUserItem,
         PaginatedUsersResponse,
         PaginationLinks,
@@ -150,6 +102,7 @@ pub struct UserPermissionsResponse {
         PermissionItem,
         AssignRolePermissionsRequest,
         AuditLogItem,
+        PaginatedAuditLogsResponse,
         MenuItem,
         UserMenusResponse,
         UpsertMenuRequest,
@@ -171,6 +124,16 @@ pub struct UserPermissionsResponse {
 pub struct AuthApiDoc;
 
 pub fn auth_router(pool: Pool<Postgres>) -> Router {
+    let auth_max_requests = std::env::var("AUTH_RATE_LIMIT_MAX_REQUESTS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(10);
+    let auth_window_secs = std::env::var("AUTH_RATE_LIMIT_WINDOW_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60);
+    let auth_limiter = IpRateLimiter::new(auth_max_requests, auth_window_secs);
+
     let public_password_validated = Router::new()
         .route("/register", post(register_handler))
         .route("/login", post(login_handler))
@@ -181,13 +144,18 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
         .route_layer(middleware::from_fn(password_validation_middleware));
 
     let public = Router::new()
+        .merge(public_password_validated)
         .route("/verify", post(verify_handler))
         .route("/verify/resend", post(resend_verification_handler))
         .route("/refresh", post(refresh_handler))
         .route(
             "/password-reset/request",
             post(password_reset_request_handler),
-        );
+        )
+        .route_layer(middleware::from_fn_with_state(
+            auth_limiter,
+            ip_rate_limit_middleware,
+        ));
 
     let protected_password_validated = Router::new()
         .route("/change-password", post(change_password_handler))
@@ -224,45 +192,16 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
             post(assign_role_permissions_handler),
         )
         .route("/audit-logs", get(list_audit_logs_handler))
-        .route_layer(middleware::from_fn(jwt_auth_middleware));
+        .route_layer(middleware::from_fn_with_state(
+            pool.clone(),
+            jwt_auth_middleware,
+        ));
 
-    public_password_validated
-        .merge(public)
-        .merge(protected)
-        .with_state(pool)
+    public.merge(protected).with_state(pool)
 }
 
 pub fn auth_swagger() -> SwaggerUi {
     SwaggerUi::new("/api/v1/auth/docs").url("/api/v1/auth/openapi.json", AuthApiDoc::openapi())
-}
-
-fn validate_password_strength(password: &str, field_name: &str) -> Result<(), AppError> {
-    let mut issues = Vec::new();
-    if password.len() < 8 {
-        issues.push(crate::tr!("validation.password_min_length"));
-    }
-    if password.len() > 128 {
-        issues.push(crate::tr!("validation.password_max_length"));
-    }
-    let has_letter = password.chars().any(|c| c.is_ascii_alphabetic());
-    let has_digit = password.chars().any(|c| c.is_ascii_digit());
-    if !has_letter || !has_digit {
-        issues.push(crate::tr!("validation.password_letter_digit"));
-    }
-    if issues.is_empty() {
-        return Ok(());
-    }
-
-    Err(AppError::validation_with_details(
-        crate::tr!("validation.invalid_password"),
-        issues
-            .into_iter()
-            .map(|issue| crate::routes::ErrorDetail {
-                field: field_name.to_string(),
-                issue: issue.to_string(),
-            })
-            .collect(),
-    ))
 }
 
 /// Validates password fields before auth handler execution for selected routes.
@@ -459,6 +398,7 @@ async fn login_handler(
         &pool,
         &payload.identifier,
         &payload.password,
+        payload.remember_me,
         ip.as_deref(),
         ua.as_deref(),
     )
@@ -707,23 +647,19 @@ fn extract_bearer_claims(headers: &HeaderMap) -> Result<JwtClaims, AppError> {
     verify_access_token(token).map_err(AppError::unauthorized)
 }
 
-async fn jwt_auth_middleware(mut req: Request<Body>, next: Next) -> Result<Response, AppError> {
+async fn jwt_auth_middleware(
+    State(pool): State<Pool<Postgres>>,
+    mut req: Request<Body>,
+    next: Next,
+) -> Result<Response, AppError> {
     let claims = extract_bearer_claims(req.headers())?;
+    ensure_active_session(&pool, claims.sub, &claims.sid).await?;
     req.extensions_mut().insert(claims);
     Ok(next.run(req).await)
 }
 
 fn require_admin_claims(claims: &JwtClaims) -> Result<(), AppError> {
-    if !claims.roles.iter().any(|r| r == "ADMIN") {
-        return Err(AppError::forbidden("Admin role is required"));
-    }
-    Ok(())
-}
-
-#[derive(Debug, Deserialize, IntoParams)]
-struct MenuListQuery {
-    /// Return nested tree (children[]) when true. Default: false (flat list).
-    tree: Option<bool>,
+    require_admin(claims)
 }
 
 #[utoipa::path(
@@ -940,23 +876,6 @@ async fn assign_role_menus_handler(
         .into_response())
 }
 
-#[derive(Debug, Deserialize, IntoParams)]
-struct UserListQuery {
-    search: Option<String>,
-    is_active: Option<bool>,
-    #[param(minimum = 1)]
-    page: Option<u32>,
-    #[param(minimum = 1, maximum = 100)]
-    per_page: Option<u32>,
-}
-
-#[derive(Debug, Deserialize, IntoParams)]
-struct AuditLogQuery {
-    user_id: Option<i64>,
-    event_type: Option<String>,
-    limit: Option<i64>,
-}
-
 #[utoipa::path(
     post,
     path = "/api/v1/auth/verify/resend",
@@ -999,17 +918,25 @@ async fn me_handler(
     get,
     path = "/api/v1/auth/sessions",
     tag = "Auth - Profile & Sessions",
+    params(SessionListQuery),
     responses(
-        (status = 200, description = "User sessions", body = Vec<UserSessionItem>),
+        (status = 200, description = "Paginated user sessions", body = PaginatedSessionsResponse),
         (status = 401, description = "Unauthorized", body = AppErrorSchema)
     )
 )]
 async fn list_sessions_handler(
     State(pool): State<Pool<Postgres>>,
     Extension(claims): Extension<JwtClaims>,
+    req_headers: axum::http::HeaderMap,
+    Query(q): Query<SessionListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = list_user_sessions(&pool, claims.sub).await?;
-    Ok((StatusCode::OK, Json(res)).into_response())
+    let res = list_user_sessions(&pool, claims.sub, q.page, q.per_page).await?;
+    Ok(paginated_json_response(
+        &req_headers,
+        "/api/v1/auth/sessions",
+        &[],
+        &res,
+    ))
 }
 
 #[utoipa::path(
@@ -1057,7 +984,7 @@ async fn list_users_handler(
     req_headers: axum::http::HeaderMap,
     Query(q): Query<UserListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin_claims(&claims)?;
+    require_permission(&pool, &claims, "auth.users.read").await?;
     let res = list_users(&pool, q.search.as_deref(), q.is_active, q.page, q.per_page).await?;
 
     let mut extra_params = Vec::new();
@@ -1202,7 +1129,7 @@ async fn assign_role_permissions_handler(
     tag = "Auth - RBAC & Admin",
     params(AuditLogQuery),
     responses(
-        (status = 200, description = "List auth audit logs (Admin only)", body = Vec<AuditLogItem>),
+        (status = 200, description = "Paginated auth audit logs (Admin only)", body = PaginatedAuditLogsResponse),
         (status = 401, description = "Unauthorized", body = AppErrorSchema),
         (status = 403, description = "Forbidden", body = AppErrorSchema)
     )
@@ -1210,9 +1137,30 @@ async fn assign_role_permissions_handler(
 async fn list_audit_logs_handler(
     State(pool): State<Pool<Postgres>>,
     Extension(claims): Extension<JwtClaims>,
+    req_headers: axum::http::HeaderMap,
     Query(q): Query<AuditLogQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin_claims(&claims)?;
-    let res = list_audit_logs(&pool, q.user_id, q.event_type.as_deref(), q.limit).await?;
-    Ok((StatusCode::OK, Json(res)).into_response())
+    require_permission(&pool, &claims, "auth.audit.read").await?;
+    let per_page = q.per_page.or(q.limit);
+    let res = list_audit_logs(&pool, q.user_id, q.event_type.as_deref(), q.page, per_page).await?;
+
+    let mut extra_params = Vec::new();
+    if let Some(uid) = q.user_id {
+        extra_params.push(("user_id", uid.to_string()));
+    }
+    if let Some(ev) = q
+        .event_type
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        extra_params.push(("event_type", ev.to_string()));
+    }
+
+    Ok(paginated_json_response(
+        &req_headers,
+        "/api/v1/auth/audit-logs",
+        &extra_params,
+        &res,
+    ))
 }

@@ -10,9 +10,22 @@ use crate::models::auth::{
     CodeRow, IdUsernameRow, PasswordHashRow, ResetTokenRow, SessionRow, SmallIdRow, UserRow,
     VerificationTokenRow,
 };
+use crate::utils::auth_guard::session_cache;
 #[allow(unused_imports)]
 pub use crate::utils::jwt::{JwtClaims, issue_access_token, verify_access_token};
-use crate::utils::password::{hash_password, verify_password};
+use crate::utils::password::{hash_password_async, verify_password_async};
+use crate::utils::token::{generate_opaque_token, hash_token_sha256};
+use crate::utils::validation::{normalize_identifier, validate_email, validate_username};
+
+macro_rules! auth_sql {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/queries/auth/",
+            $name
+        ))
+    };
+}
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RegisterRequest {
@@ -37,6 +50,8 @@ pub struct RegisterResponse {
 pub struct LoginRequest {
     pub identifier: String,
     pub password: String,
+    #[serde(default, alias = "rememberMe")]
+    pub remember_me: bool,
     pub ip_address: Option<String>,
     pub user_agent: Option<String>,
 }
@@ -47,6 +62,8 @@ pub struct LoginResponse {
     pub refresh_token: String,
     pub token_type: String,
     pub expires_in: i64,
+    pub refresh_expires_in: i64,
+    pub remember_me: bool,
 }
 
 #[derive(Debug, Serialize, ToSchema)]
@@ -146,7 +163,11 @@ pub async fn register_user(
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
-    let password_hash = hash_password(&req.password).map_err(AppError::bad_request)?;
+    let username = validate_username(&req.username)?;
+    let email = req.email.as_deref().map(validate_email).transpose()?;
+    let password_hash = hash_password_async(req.password.clone())
+        .await
+        .map_err(AppError::bad_request)?;
     let role_code = req
         .role_code
         .as_deref()
@@ -154,72 +175,55 @@ pub async fn register_user(
         .trim()
         .to_uppercase();
 
-    let user = sqlx::query_as::<_, IdUsernameRow>(
-        r#"
-        INSERT INTO auth_schema.users (username, email, phone, password_hash, full_name)
-        VALUES ($1, $2, $3, $4, $5)
-        RETURNING id, username
-        "#,
-    )
-    .bind(req.username.trim())
-    .bind(req.email.as_deref().map(str::trim))
-    .bind(req.phone.as_deref().map(str::trim))
-    .bind(&password_hash)
-    .bind(req.full_name.trim())
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| {
-        let msg = e.to_string();
-        if msg.contains("duplicate key") || msg.contains("unique constraint") {
-            AppError::conflict("Username, email, or phone is already registered")
-        } else {
-            AppError::database(msg)
-        }
-    })?;
+    let user = sqlx::query_as::<_, IdUsernameRow>(auth_sql!("insert_user.sql"))
+        .bind(&username)
+        .bind(email.as_deref())
+        .bind(req.phone.as_deref().map(str::trim))
+        .bind(&password_hash)
+        .bind(req.full_name.trim())
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| {
+            let msg = e.to_string();
+            if msg.contains("duplicate key") || msg.contains("unique constraint") {
+                AppError::conflict("Username, email, or phone is already registered")
+            } else {
+                AppError::database(msg)
+            }
+        })?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.password_histories (user_id, password_hash, changed_by_user_id, change_reason)
-        VALUES ($1, $2, $1, 'INITIAL_SETUP')
-        "#,
-    )
-    .bind(user.id)
-    .bind(&password_hash)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("insert_password_history_initial.sql"))
+        .bind(user.id)
+        .bind(&password_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
-    let role = sqlx::query_as::<_, SmallIdRow>("SELECT id FROM auth_schema.roles WHERE code = $1")
+    let role = sqlx::query_as::<_, SmallIdRow>(auth_sql!("find_role_by_code.sql"))
         .bind(&role_code)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| AppError::database(e.to_string()))?
         .ok_or_else(|| AppError::bad_request(format!("Unknown role code: {}", role_code)))?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.user_roles (user_id, role_id)
-        VALUES ($1, $2)
-        ON CONFLICT (user_id, role_id) DO NOTHING
-        "#,
-    )
-    .bind(user.id)
-    .bind(role.id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("insert_user_role.sql"))
+        .bind(user.id)
+        .bind(role.id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
-    let verification_token = Uuid::new_v4().to_string();
+    let verification_token = generate_opaque_token();
+    let verification_token_hash = hash_token_sha256(&verification_token);
     let expires_at = chrono::DateTime::<chrono::Utc>::from(
         std::time::SystemTime::now() + std::time::Duration::from_secs(24 * 3600),
     );
-    let target = req
-        .email
+    let target = email
         .as_deref()
         .or(req.phone.as_deref())
         .unwrap_or(&user.username)
         .to_string();
-    let channel = if req.email.is_some() {
+    let channel = if email.is_some() {
         "EMAIL"
     } else if req.phone.is_some() {
         "WHATSAPP"
@@ -227,20 +231,15 @@ pub async fn register_user(
         "EMAIL"
     };
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.verification_tokens (user_id, token_hash, channel, target, expires_at)
-        VALUES ($1, $2, $3, $4, $5)
-        "#,
-    )
-    .bind(user.id)
-    .bind(&verification_token)
-    .bind(channel)
-    .bind(&target)
-    .bind(expires_at)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("insert_verification_token.sql"))
+        .bind(user.id)
+        .bind(&verification_token_hash)
+        .bind(channel)
+        .bind(&target)
+        .bind(expires_at)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
     tx.commit()
         .await
@@ -275,18 +274,13 @@ pub async fn verify_account(
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
-    let row = sqlx::query_as::<_, VerificationTokenRow>(
-        r#"
-        SELECT id, user_id, expires_at, verified_at
-        FROM auth_schema.verification_tokens
-        WHERE token_hash = $1
-        "#,
-    )
-    .bind(token)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::bad_request("Invalid verification token"))?;
+    let token_hash = hash_token_sha256(token.trim());
+    let row = sqlx::query_as::<_, VerificationTokenRow>(auth_sql!("find_verification_token.sql"))
+        .bind(&token_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::bad_request("Invalid verification token"))?;
 
     if row.verified_at.is_some() {
         return Err(AppError::bad_request("Verification token already used"));
@@ -295,13 +289,13 @@ pub async fn verify_account(
         return Err(AppError::bad_request("Verification token expired"));
     }
 
-    sqlx::query("UPDATE auth_schema.verification_tokens SET verified_at = NOW() WHERE id = $1")
+    sqlx::query(auth_sql!("mark_verification_token_used.sql"))
         .bind(row.id)
         .execute(&mut *tx)
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
-    sqlx::query("UPDATE auth_schema.users SET is_verified = TRUE WHERE id = $1")
+    sqlx::query(auth_sql!("mark_user_verified.sql"))
         .bind(row.user_id)
         .execute(&mut *tx)
         .await
@@ -323,27 +317,39 @@ pub async fn verify_account(
     Ok(())
 }
 
+fn refresh_ttl_secs(remember_me: bool) -> u64 {
+    if remember_me {
+        let days = std::env::var("JWT_REMEMBER_ME_EXPIRES_DAYS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&d| d > 0)
+            .unwrap_or(30);
+        days * 24 * 3600
+    } else {
+        let days = std::env::var("JWT_REFRESH_EXPIRES_DAYS")
+            .ok()
+            .and_then(|v| v.parse::<u64>().ok())
+            .filter(|&d| d > 0)
+            .unwrap_or(7);
+        days * 24 * 3600
+    }
+}
+
 pub async fn login(
     pool: &Pool<Postgres>,
     identifier: &str,
     password: &str,
+    remember_me: bool,
     ip_address: Option<&str>,
     user_agent: Option<&str>,
 ) -> Result<LoginResponse, AppError> {
-    let user = sqlx::query_as::<_, UserRow>(
-        r#"
-        SELECT id, username, email, password_hash, full_name, is_active, is_verified,
-               failed_login_attempts, locked_until
-        FROM auth_schema.users
-        WHERE (LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1))
-          AND deleted_at IS NULL
-        "#,
-    )
-    .bind(identifier.trim())
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("User not found"))?;
+    let identifier = normalize_identifier(identifier);
+    let user = sqlx::query_as::<_, UserRow>(auth_sql!("find_user_for_login.sql"))
+        .bind(&identifier)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::not_found("User not found"))?;
 
     if !user.is_active {
         return Err(AppError::forbidden("Account is disabled"));
@@ -357,7 +363,10 @@ pub async fn login(
         return Err(AppError::forbidden("Account is temporarily locked"));
     }
 
-    if !verify_password(password, &user.password_hash).unwrap_or(false) {
+    if !verify_password_async(password.to_string(), user.password_hash.clone())
+        .await
+        .unwrap_or(false)
+    {
         let attempts = user.failed_login_attempts + 1;
         let lock_until = if attempts >= 5 {
             Some(chrono::DateTime::<chrono::Utc>::from(
@@ -366,65 +375,58 @@ pub async fn login(
         } else {
             None
         };
-        let _ = sqlx::query(
-            r#"
-            UPDATE auth_schema.users
-            SET failed_login_attempts = $2, locked_until = $3
-            WHERE id = $1
-            "#,
-        )
-        .bind(user.id)
-        .bind(attempts)
-        .bind(lock_until)
-        .execute(pool)
-        .await;
+        let _ = sqlx::query(auth_sql!("update_user_login_failure.sql"))
+            .bind(user.id)
+            .bind(attempts)
+            .bind(lock_until)
+            .execute(pool)
+            .await;
 
         let _ = record_audit_log(pool, Some(user.id), "LOGIN_FAILED", ip_address, user_agent).await;
 
         return Err(AppError::unauthorized("Invalid credentials"));
     }
 
-    sqlx::query(
-        r#"
-        UPDATE auth_schema.users
-        SET failed_login_attempts = 0, locked_until = NULL, last_login_at = NOW()
-        WHERE id = $1
-        "#,
-    )
-    .bind(user.id)
-    .execute(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("update_user_login_success.sql"))
+        .bind(user.id)
+        .execute(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
     let roles = get_user_roles(pool, user.id)
         .await
         .map_err(AppError::database)?;
+    let permissions = get_user_permissions(pool, user.id).await?;
 
     let session_id = Uuid::new_v4();
-    let refresh_token = Uuid::new_v4().to_string();
+    let refresh_token = generate_opaque_token();
+    let refresh_token_hash = hash_token_sha256(&refresh_token);
+    let refresh_ttl = refresh_ttl_secs(remember_me);
     let refresh_expires_at = chrono::DateTime::<chrono::Utc>::from(
-        std::time::SystemTime::now() + std::time::Duration::from_secs(7 * 24 * 3600),
+        std::time::SystemTime::now() + std::time::Duration::from_secs(refresh_ttl),
     );
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.user_sessions (id, user_id, refresh_token_hash, device_info, ip_address, expires_at, last_used_at)
-        VALUES ($1, $2, $3, $4, $5::inet, $6, NOW())
-        "#,
-    )
-    .bind(session_id)
-    .bind(user.id)
-    .bind(&refresh_token)
-    .bind(user_agent)
-    .bind(ip_address)
-    .bind(refresh_expires_at)
-    .execute(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("insert_user_session.sql"))
+        .bind(session_id)
+        .bind(user.id)
+        .bind(&refresh_token_hash)
+        .bind(user_agent)
+        .bind(ip_address)
+        .bind(refresh_expires_at)
+        .bind(remember_me)
+        .execute(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
-    let (access_token, expires_in) =
-        issue_access_token(user.id, &user.username, &user.full_name, &roles, session_id)
-            .map_err(AppError::internal)?;
+    let (access_token, expires_in) = issue_access_token(
+        user.id,
+        &user.username,
+        &user.full_name,
+        &roles,
+        &permissions,
+        session_id,
+    )
+    .map_err(AppError::internal)?;
 
     let _ = record_audit_log(pool, Some(user.id), "LOGIN_SUCCESS", ip_address, user_agent).await;
 
@@ -433,6 +435,8 @@ pub async fn login(
         refresh_token,
         token_type: "Bearer".to_string(),
         expires_in,
+        refresh_expires_in: refresh_ttl as i64,
+        remember_me,
     })
 }
 
@@ -447,18 +451,13 @@ pub async fn refresh_session(
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
-    let session = sqlx::query_as::<_, SessionRow>(
-        r#"
-        SELECT id, user_id, refresh_token_hash, revoked_at, expires_at, replaced_by_session_id
-        FROM auth_schema.user_sessions
-        WHERE refresh_token_hash = $1
-        "#,
-    )
-    .bind(refresh_token)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::unauthorized("Invalid refresh token"))?;
+    let refresh_hash = hash_token_sha256(refresh_token.trim());
+    let session = sqlx::query_as::<_, SessionRow>(auth_sql!("find_session_by_refresh_token.sql"))
+        .bind(&refresh_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::unauthorized("Invalid refresh token"))?;
 
     if session.revoked_at.is_some() || session.replaced_by_session_id.is_some() {
         return Err(AppError::unauthorized("Refresh token has been revoked"));
@@ -467,72 +466,63 @@ pub async fn refresh_session(
         return Err(AppError::unauthorized("Refresh token expired"));
     }
 
-    let user = sqlx::query_as::<_, UserRow>(
-        r#"
-        SELECT id, username, email, password_hash, full_name, is_active, is_verified,
-               failed_login_attempts, locked_until
-        FROM auth_schema.users
-        WHERE id = $1 AND deleted_at IS NULL
-        "#,
-    )
-    .bind(session.user_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::unauthorized("User not found"))?;
+    let user = sqlx::query_as::<_, UserRow>(auth_sql!("find_user_by_id.sql"))
+        .bind(session.user_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::unauthorized("User not found"))?;
 
     if !user.is_active {
         return Err(AppError::forbidden("Account is disabled"));
     }
 
+    let remember_me = session.remember_me;
+    let refresh_ttl = refresh_ttl_secs(remember_me);
+
     let new_session_id = Uuid::new_v4();
-    let new_refresh_token = Uuid::new_v4().to_string();
+    let new_refresh_token = generate_opaque_token();
+    let new_refresh_token_hash = hash_token_sha256(&new_refresh_token);
     let refresh_expires_at = chrono::DateTime::<chrono::Utc>::from(
-        std::time::SystemTime::now() + std::time::Duration::from_secs(7 * 24 * 3600),
+        std::time::SystemTime::now() + std::time::Duration::from_secs(refresh_ttl),
     );
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.user_sessions (id, user_id, refresh_token_hash, device_info, ip_address, expires_at, last_used_at)
-        VALUES ($1, $2, $3, $4, $5::inet, $6, NOW())
-        "#,
-    )
-    .bind(new_session_id)
-    .bind(user.id)
-    .bind(&new_refresh_token)
-    .bind(user_agent)
-    .bind(ip_address)
-    .bind(refresh_expires_at)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("insert_user_session.sql"))
+        .bind(new_session_id)
+        .bind(user.id)
+        .bind(&new_refresh_token_hash)
+        .bind(user_agent)
+        .bind(ip_address)
+        .bind(refresh_expires_at)
+        .bind(remember_me)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
-    sqlx::query(
-        r#"
-        UPDATE auth_schema.user_sessions
-        SET revoked_at = NOW(), replaced_by_session_id = $2
-        WHERE id = $1
-        "#,
-    )
-    .bind(session.id)
-    .bind(new_session_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("revoke_and_replace_session.sql"))
+        .bind(session.id)
+        .bind(new_session_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
     tx.commit()
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
+    session_cache().invalidate_session(&session.id.to_string());
+
     let roles = get_user_roles(pool, user.id)
         .await
         .map_err(AppError::database)?;
+    let permissions = get_user_permissions(pool, user.id).await?;
 
     let (access_token, expires_in) = issue_access_token(
         user.id,
         &user.username,
         &user.full_name,
         &roles,
+        &permissions,
         new_session_id,
     )
     .map_err(AppError::internal)?;
@@ -542,21 +532,18 @@ pub async fn refresh_session(
         refresh_token: new_refresh_token,
         token_type: "Bearer".to_string(),
         expires_in,
+        refresh_expires_in: refresh_ttl as i64,
+        remember_me,
     })
 }
 
 pub async fn logout_user(pool: &Pool<Postgres>, user_id: i64) -> Result<(), String> {
-    sqlx::query(
-        r#"
-        UPDATE auth_schema.user_sessions
-        SET revoked_at = NOW()
-        WHERE user_id = $1 AND revoked_at IS NULL
-        "#,
-    )
-    .bind(user_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(auth_sql!("logout_user_sessions.sql"))
+        .bind(user_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    session_cache().invalidate_user(user_id);
     Ok(())
 }
 
@@ -565,23 +552,21 @@ pub async fn is_password_in_history(
     user_id: i64,
     new_password: &str,
 ) -> Result<bool, String> {
-    let rows = sqlx::query_as::<_, PasswordHashRow>(
-        r#"
-        SELECT password_hash
-        FROM auth_schema.password_histories
-        WHERE user_id = $1
-        ORDER BY created_at DESC
-        LIMIT 5
-        "#,
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let rows = sqlx::query_as::<_, PasswordHashRow>(auth_sql!("list_recent_password_hashes.sql"))
+        .bind(user_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    Ok(rows
-        .iter()
-        .any(|row| verify_password(new_password, &row.password_hash).unwrap_or(false)))
+    for row in rows {
+        if verify_password_async(new_password.to_string(), row.password_hash)
+            .await
+            .unwrap_or(false)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub async fn change_password(
@@ -590,16 +575,17 @@ pub async fn change_password(
     current_password: &str,
     new_password: &str,
 ) -> Result<(), String> {
-    let row = sqlx::query_as::<_, PasswordHashRow>(
-        "SELECT password_hash FROM auth_schema.users WHERE id = $1 AND deleted_at IS NULL",
-    )
-    .bind(user_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "User not found".to_string())?;
+    let row = sqlx::query_as::<_, PasswordHashRow>(auth_sql!("find_user_password_hash.sql"))
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "User not found".to_string())?;
 
-    if !verify_password(current_password, &row.password_hash).unwrap_or(false) {
+    if !verify_password_async(current_password.to_string(), row.password_hash)
+        .await
+        .unwrap_or(false)
+    {
         return Err("Current password is incorrect".to_string());
     }
 
@@ -607,33 +593,22 @@ pub async fn change_password(
         return Err("New password cannot reuse recent passwords".to_string());
     }
 
-    let new_hash = hash_password(new_password)?;
+    let new_hash = hash_password_async(new_password.to_string()).await?;
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
-    sqlx::query(
-        r#"
-        UPDATE auth_schema.users
-        SET password_hash = $2, password_changed_at = NOW(), must_change_password = FALSE
-        WHERE id = $1
-        "#,
-    )
-    .bind(user_id)
-    .bind(&new_hash)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(auth_sql!("update_user_password_change.sql"))
+        .bind(user_id)
+        .bind(&new_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.password_histories (user_id, password_hash, changed_by_user_id, change_reason)
-        VALUES ($1, $2, $1, 'USER_CHANGE')
-        "#,
-    )
-    .bind(user_id)
-    .bind(&new_hash)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(auth_sql!("insert_password_history_change.sql"))
+        .bind(user_id)
+        .bind(&new_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
     tx.commit().await.map_err(|e| e.to_string())?;
     Ok(())
@@ -646,40 +621,29 @@ pub async fn request_password_reset(
     ip_address: Option<&str>,
     user_agent: Option<&str>,
 ) -> Result<PasswordResetTokenResponse, AppError> {
-    let user = sqlx::query_as::<_, IdUsernameRow>(
-        r#"
-        SELECT id, username
-        FROM auth_schema.users
-        WHERE (LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1))
-          AND deleted_at IS NULL
-        "#,
-    )
-    .bind(identifier.trim())
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("User not found"))?;
+    let user = sqlx::query_as::<_, IdUsernameRow>(auth_sql!("find_user_by_identifier.sql"))
+        .bind(identifier.trim())
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::not_found("User not found"))?;
 
-    let reset_token = Uuid::new_v4().to_string();
+    let reset_token = generate_opaque_token();
+    let reset_token_hash = hash_token_sha256(&reset_token);
     let expires_at = chrono::DateTime::<chrono::Utc>::from(
         std::time::SystemTime::now() + std::time::Duration::from_secs(3600),
     );
     let channel = channel.trim().to_uppercase();
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.password_reset_tokens (user_id, token_hash, channel, expires_at, requested_ip)
-        VALUES ($1, $2, $3, $4, $5::inet)
-        "#,
-    )
-    .bind(user.id)
-    .bind(&reset_token)
-    .bind(&channel)
-    .bind(expires_at)
-    .bind(ip_address)
-    .execute(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(auth_sql!("insert_password_reset_token.sql"))
+        .bind(user.id)
+        .bind(&reset_token_hash)
+        .bind(&channel)
+        .bind(expires_at)
+        .bind(ip_address)
+        .execute(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
     let _ = record_audit_log(
         pool,
@@ -706,18 +670,13 @@ pub async fn confirm_password_reset(
 ) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
-    let row = sqlx::query_as::<_, ResetTokenRow>(
-        r#"
-        SELECT id, user_id, expires_at, used_at
-        FROM auth_schema.password_reset_tokens
-        WHERE token_hash = $1
-        "#,
-    )
-    .bind(token)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "Invalid password reset token".to_string())?;
+    let token_hash = hash_token_sha256(token.trim());
+    let row = sqlx::query_as::<_, ResetTokenRow>(auth_sql!("find_password_reset_token.sql"))
+        .bind(&token_hash)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Invalid password reset token".to_string())?;
 
     if row.used_at.is_some() {
         return Err("Password reset token already used".to_string());
@@ -730,38 +689,27 @@ pub async fn confirm_password_reset(
         return Err("New password cannot reuse recent passwords".to_string());
     }
 
-    let new_hash = hash_password(new_password)?;
+    let new_hash = hash_password_async(new_password.to_string()).await?;
 
-    sqlx::query("UPDATE auth_schema.password_reset_tokens SET used_at = NOW() WHERE id = $1")
+    sqlx::query(auth_sql!("mark_password_reset_token_used.sql"))
         .bind(row.id)
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
 
-    sqlx::query(
-        r#"
-        UPDATE auth_schema.users
-        SET password_hash = $2, password_changed_at = NOW()
-        WHERE id = $1
-        "#,
-    )
-    .bind(row.user_id)
-    .bind(&new_hash)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(auth_sql!("update_user_password_reset.sql"))
+        .bind(row.user_id)
+        .bind(&new_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.password_histories (user_id, password_hash, changed_by_user_id, change_reason)
-        VALUES ($1, $2, $1, 'FORGOT_PASSWORD')
-        "#,
-    )
-    .bind(row.user_id)
-    .bind(&new_hash)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(auth_sql!("insert_password_history_reset.sql"))
+        .bind(row.user_id)
+        .bind(&new_hash)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
     tx.commit().await.map_err(|e| e.to_string())?;
 
@@ -783,44 +731,30 @@ pub async fn assign_role(
     role_code: &str,
     assigned_by: Option<i64>,
 ) -> Result<(), String> {
-    let role = sqlx::query_as::<_, SmallIdRow>("SELECT id FROM auth_schema.roles WHERE code = $1")
+    let role = sqlx::query_as::<_, SmallIdRow>(auth_sql!("find_role_by_code.sql"))
         .bind(role_code)
         .fetch_optional(pool)
         .await
         .map_err(|e| e.to_string())?
         .ok_or_else(|| format!("Role '{}' not found", role_code))?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.user_roles (user_id, role_id, assigned_by)
-        VALUES ($1, $2, $3)
-        ON CONFLICT (user_id, role_id) DO NOTHING
-        "#,
-    )
-    .bind(user_id)
-    .bind(role.id)
-    .bind(assigned_by)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(auth_sql!("assign_user_role.sql"))
+        .bind(user_id)
+        .bind(role.id)
+        .bind(assigned_by)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(())
 }
 
 pub async fn get_user_roles(pool: &Pool<Postgres>, user_id: i64) -> Result<Vec<String>, String> {
-    let rows = sqlx::query_as::<_, CodeRow>(
-        r#"
-        SELECT r.code
-        FROM auth_schema.roles r
-        JOIN auth_schema.user_roles ur ON ur.role_id = r.id
-        WHERE ur.user_id = $1
-        ORDER BY r.id ASC
-        "#,
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let rows = sqlx::query_as::<_, CodeRow>(auth_sql!("get_user_roles.sql"))
+        .bind(user_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(rows.into_iter().map(|r| r.code).collect())
 }
@@ -829,20 +763,11 @@ pub async fn get_user_permissions(
     pool: &Pool<Postgres>,
     user_id: i64,
 ) -> Result<Vec<String>, AppError> {
-    let rows = sqlx::query_as::<_, CodeRow>(
-        r#"
-        SELECT DISTINCT p.code
-        FROM auth_schema.permissions p
-        JOIN auth_schema.role_permissions rp ON rp.permission_id = p.id
-        JOIN auth_schema.user_roles ur ON ur.role_id = rp.role_id
-        WHERE ur.user_id = $1
-        ORDER BY p.code ASC
-        "#,
-    )
-    .bind(user_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    let rows = sqlx::query_as::<_, CodeRow>(auth_sql!("get_user_permissions.sql"))
+        .bind(user_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
     Ok(rows.into_iter().map(|r| r.code).collect())
 }
@@ -854,36 +779,20 @@ pub async fn get_menus_for_roles_db(
     if role_codes.is_empty() {
         return Ok(Vec::new());
     }
-    let flat = sqlx::query_as::<_, MenuItem>(
-        r#"
-        SELECT DISTINCT m.id, m.parent_id, m.code, m.label, m.path, m.icon, m.menu_group, m.sort_order, m.is_active
-        FROM auth_schema.menus m
-        JOIN auth_schema.role_menus rm ON rm.menu_id = m.id
-        JOIN auth_schema.roles r ON r.id = rm.role_id
-        WHERE m.is_active = TRUE
-          AND r.code = ANY($1)
-        ORDER BY m.sort_order ASC, m.id ASC
-        "#,
-    )
-    .bind(role_codes)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    let flat = sqlx::query_as::<_, MenuItem>(auth_sql!("get_menus_for_roles.sql"))
+        .bind(role_codes)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
     Ok(build_menu_tree(flat))
 }
 
 pub async fn list_menus(pool: &Pool<Postgres>) -> Result<Vec<MenuItem>, AppError> {
-    sqlx::query_as::<_, MenuItem>(
-        r#"
-        SELECT id, parent_id, code, label, path, icon, menu_group, sort_order, is_active
-        FROM auth_schema.menus
-        ORDER BY sort_order ASC, id ASC
-        "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))
+    sqlx::query_as::<_, MenuItem>(auth_sql!("list_menus.sql"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))
 }
 
 pub async fn list_menu_tree(pool: &Pool<Postgres>) -> Result<Vec<MenuItem>, AppError> {
@@ -892,51 +801,30 @@ pub async fn list_menu_tree(pool: &Pool<Postgres>) -> Result<Vec<MenuItem>, AppE
 }
 
 pub async fn get_menu_by_id(pool: &Pool<Postgres>, id: i16) -> Result<MenuItem, String> {
-    sqlx::query_as::<_, MenuItem>(
-        r#"
-        SELECT id, parent_id, code, label, path, icon, menu_group, sort_order, is_active
-        FROM auth_schema.menus
-        WHERE id = $1
-        "#,
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| format!("Menu {} not found", id))
+    sqlx::query_as::<_, MenuItem>(auth_sql!("get_menu_by_id.sql"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Menu {} not found", id))
 }
 
 pub async fn upsert_menu(
     pool: &Pool<Postgres>,
     req: &UpsertMenuRequest,
 ) -> Result<MenuItem, String> {
-    sqlx::query_as::<_, MenuItem>(
-        r#"
-        INSERT INTO auth_schema.menus (code, label, path, parent_id, icon, menu_group, sort_order, is_active)
-        VALUES ($1, $2, $3, $4, COALESCE($5, 'circle'), COALESCE($6, 'Umum'), COALESCE($7, 0), COALESCE($8, TRUE))
-        ON CONFLICT (code) DO UPDATE SET
-            label = EXCLUDED.label,
-            path = EXCLUDED.path,
-            parent_id = EXCLUDED.parent_id,
-            icon = EXCLUDED.icon,
-            menu_group = EXCLUDED.menu_group,
-            sort_order = EXCLUDED.sort_order,
-            is_active = EXCLUDED.is_active,
-            updated_at = NOW()
-        RETURNING id, parent_id, code, label, path, icon, menu_group, sort_order, is_active
-        "#,
-    )
-    .bind(req.code.trim())
-    .bind(req.label.trim())
-    .bind(req.path.trim())
-    .bind(req.parent_id)
-    .bind(req.icon.as_deref())
-    .bind(req.group.as_deref())
-    .bind(req.sort_order)
-    .bind(req.is_active)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, MenuItem>(auth_sql!("upsert_menu.sql"))
+        .bind(req.code.trim())
+        .bind(req.label.trim())
+        .bind(req.path.trim())
+        .bind(req.parent_id)
+        .bind(req.icon.as_deref())
+        .bind(req.group.as_deref())
+        .bind(req.sort_order)
+        .bind(req.is_active)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn update_menu(
@@ -945,39 +833,24 @@ pub async fn update_menu(
     req: &UpdateMenuRequest,
 ) -> Result<MenuItem, String> {
     let clear_parent = req.clear_parent.unwrap_or(false);
-    sqlx::query_as::<_, MenuItem>(
-        r#"
-        UPDATE auth_schema.menus
-        SET
-            label = COALESCE($2, label),
-            path = COALESCE($3, path),
-            parent_id = CASE WHEN $4 THEN NULL ELSE COALESCE($5, parent_id) END,
-            icon = COALESCE($6, icon),
-            menu_group = COALESCE($7, menu_group),
-            sort_order = COALESCE($8, sort_order),
-            is_active = COALESCE($9, is_active),
-            updated_at = NOW()
-        WHERE id = $1
-        RETURNING id, parent_id, code, label, path, icon, menu_group, sort_order, is_active
-        "#,
-    )
-    .bind(id)
-    .bind(req.label.as_deref())
-    .bind(req.path.as_deref())
-    .bind(clear_parent)
-    .bind(req.parent_id)
-    .bind(req.icon.as_deref())
-    .bind(req.group.as_deref())
-    .bind(req.sort_order)
-    .bind(req.is_active)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| format!("Menu {} not found", id))
+    sqlx::query_as::<_, MenuItem>(auth_sql!("update_menu.sql"))
+        .bind(id)
+        .bind(req.label.as_deref())
+        .bind(req.path.as_deref())
+        .bind(clear_parent)
+        .bind(req.parent_id)
+        .bind(req.icon.as_deref())
+        .bind(req.group.as_deref())
+        .bind(req.sort_order)
+        .bind(req.is_active)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("Menu {} not found", id))
 }
 
 pub async fn delete_menu(pool: &Pool<Postgres>, id: i16) -> Result<(), String> {
-    let res = sqlx::query("DELETE FROM auth_schema.menus WHERE id = $1")
+    let res = sqlx::query(auth_sql!("delete_menu.sql"))
         .bind(id)
         .execute(pool)
         .await
@@ -997,39 +870,32 @@ pub async fn assign_role_menus(
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
-    let role = sqlx::query_as::<_, SmallIdRow>("SELECT id FROM auth_schema.roles WHERE code = $1")
+    let role = sqlx::query_as::<_, SmallIdRow>(auth_sql!("find_role_by_code.sql"))
         .bind(&req.role_code)
         .fetch_optional(&mut *tx)
         .await
         .map_err(|e| AppError::database(e.to_string()))?
         .ok_or_else(|| AppError::not_found(format!("Role '{}' not found", req.role_code)))?;
 
-    sqlx::query("DELETE FROM auth_schema.role_menus WHERE role_id = $1")
+    sqlx::query(auth_sql!("delete_role_menus.sql"))
         .bind(role.id)
         .execute(&mut *tx)
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
     for code in &req.menu_codes {
-        if let Some(menu) =
-            sqlx::query_as::<_, SmallIdRow>("SELECT id FROM auth_schema.menus WHERE code = $1")
-                .bind(code)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(|e| AppError::database(e.to_string()))?
-        {
-            sqlx::query(
-                r#"
-                INSERT INTO auth_schema.role_menus (role_id, menu_id)
-                VALUES ($1, $2)
-                ON CONFLICT (role_id, menu_id) DO NOTHING
-                "#,
-            )
-            .bind(role.id)
-            .bind(menu.id)
-            .execute(&mut *tx)
+        if let Some(menu) = sqlx::query_as::<_, SmallIdRow>(auth_sql!("find_menu_by_code.sql"))
+            .bind(code)
+            .fetch_optional(&mut *tx)
             .await
-            .map_err(|e| AppError::database(e.to_string()))?;
+            .map_err(|e| AppError::database(e.to_string()))?
+        {
+            sqlx::query(auth_sql!("insert_role_menu.sql"))
+                .bind(role.id)
+                .bind(menu.id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| AppError::database(e.to_string()))?;
         }
     }
 
@@ -1046,20 +912,46 @@ pub async fn record_audit_log(
     ip_address: Option<&str>,
     user_agent: Option<&str>,
 ) -> Result<(), String> {
-    sqlx::query(
-        r#"
-        INSERT INTO auth_schema.auth_audit_logs (user_id, event_type, ip_address, user_agent)
-        VALUES ($1, $2, $3::inet, $4)
-        "#,
-    )
-    .bind(user_id)
-    .bind(event_type)
-    .bind(ip_address)
-    .bind(user_agent)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(auth_sql!("insert_audit_log.sql"))
+        .bind(user_id)
+        .bind(event_type)
+        .bind(ip_address)
+        .bind(user_agent)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Verify that the token's session ID is still active (not revoked, rotated, or expired) and the user is active.
+pub async fn ensure_active_session(
+    pool: &Pool<Postgres>,
+    user_id: i64,
+    session_id_str: &str,
+) -> Result<(), AppError> {
+    if session_cache().is_cached_valid(session_id_str, user_id) {
+        return Ok(());
+    }
+
+    let session_id = Uuid::parse_str(session_id_str)
+        .map_err(|_| AppError::unauthorized("Invalid session identifier in token"))?;
+
+    let is_valid: Option<bool> = sqlx::query_scalar(auth_sql!("check_active_session.sql"))
+        .bind(session_id)
+        .bind(user_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
+
+    match is_valid {
+        Some(true) => {
+            session_cache().mark_valid(session_id_str, user_id);
+            Ok(())
+        }
+        _ => Err(AppError::unauthorized(
+            "Session has been revoked or expired",
+        )),
+    }
 }
 
 #[cfg(test)]
@@ -1094,5 +986,22 @@ mod tests {
         assert_eq!(tree[0].children.len(), 1);
         assert_eq!(tree[0].children[0].code, "ppdb_periods");
         assert_eq!(tree[1].code, "orphan_submenu");
+    }
+
+    #[test]
+    fn login_request_parses_remember_me_and_computes_ttl() {
+        let default_req: LoginRequest =
+            serde_json::from_str(r#"{"identifier":"admin","password":"Password123!"}"#)
+                .expect("deserialize default");
+        assert!(!default_req.remember_me);
+
+        let camel_req: LoginRequest = serde_json::from_str(
+            r#"{"identifier":"admin","password":"Password123!","rememberMe":true}"#,
+        )
+        .expect("deserialize camelCase");
+        assert!(camel_req.remember_me);
+
+        assert_eq!(refresh_ttl_secs(false), 7 * 24 * 3600);
+        assert_eq!(refresh_ttl_secs(true), 30 * 24 * 3600);
     }
 }

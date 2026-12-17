@@ -1,10 +1,10 @@
--- DEV SEED: richer menu/submenu tree, optimized role-permission matrix, and sample users
+-- UNIFIED SEED: roles, top-level menus, submenus (Lucide icons), role-permission matrix, and sample dev users
 -- Safe to re-run (idempotent upserts; rebuilds role_menus/role_permissions for listed roles).
 BEGIN;
 
 CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
--- Ensure base roles exist (idempotent)
+-- 1. Base roles (idempotent)
 INSERT INTO auth_schema.roles (code, name, description) VALUES
 ('ADMIN', 'Administrator', 'Full system access'),
 ('OPERATOR', 'Academic Operator', 'Academic operations and admissions'),
@@ -15,47 +15,29 @@ INSERT INTO auth_schema.roles (code, name, description) VALUES
 ('APPLICANT', 'PPDB Applicant', 'PPDB applicant access')
 ON CONFLICT (code) DO NOTHING;
 
--- Add richer menu structure (parents + submenus)
+-- 2. Top-level menus (all icons verified against Lucide)
 INSERT INTO auth_schema.menus (code, label, path, icon, menu_group, sort_order, parent_id, is_active)
 VALUES
-('admin_users', 'Manajemen User', '/admin/users', 'users', 'Administrasi', 11, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
-('admin_permissions', 'Matrix Permission', '/admin/permissions', 'key-round', 'Administrasi', 12, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
-('admin_audit_logs', 'Audit Log', '/admin/audit-logs', 'scroll-text', 'Administrasi', 13, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
-('admin_menus', 'Manajemen Menu', '/admin/menus', 'list-tree', 'Administrasi', 14, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
-('admin_sessions', 'Sesi Aktif', '/admin/sessions', 'monitor-smartphone', 'Administrasi', 15, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
-('admin_settings', 'Pengaturan Sistem', '/admin/settings', 'settings', 'Administrasi', 16, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
-
-('ppdb_periods', 'Periode & Kuota PPDB', '/ppdb/periode', 'calendar-range', 'Penerimaan', 30, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
-('ppdb_applications', 'Daftar Pendaftar', '/ppdb/pendaftar', 'file-input', 'Penerimaan', 31, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
-('ppdb_documents', 'Verifikasi Dokumen', '/ppdb/dokumen', 'file-check-2', 'Penerimaan', 32, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
-('ppdb_enrollments', 'Daftar Ulang & Penempatan', '/ppdb/daftar-ulang', 'user-check', 'Penerimaan', 33, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
-
-('transfers_requests', 'Pengajuan Mutasi', '/mutasi/pengajuan', 'arrow-right-left', 'Penerimaan', 34, (SELECT id FROM auth_schema.menus WHERE code='transfers'), true),
-('transfers_conversions', 'Konversi Nilai Mutasi', '/mutasi/konversi', 'file-diff', 'Penerimaan', 35, (SELECT id FROM auth_schema.menus WHERE code='transfers'), true),
-('teacher_vacancies', 'Lowongan Guru', '/rekrutmen-guru/lowongan', 'megaphone', 'Kepegawaian', 36, (SELECT id FROM auth_schema.menus WHERE code='teacher_recruitment'), true),
-('teacher_applications', 'Lamaran Guru', '/rekrutmen-guru/lamaran', 'inbox', 'Kepegawaian', 37, (SELECT id FROM auth_schema.menus WHERE code='teacher_recruitment'), true),
-
-('academic_terms', 'Tahun Ajaran & Term', '/akademik/term', 'calendar-days', 'Akademik', 21, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
-('grade_levels', 'Tingkat / Jenjang Kelas', '/akademik/jenjang', 'layers', 'Akademik', 22, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
-('subjects', 'Mata Pelajaran', '/akademik/mapel', 'book-copy', 'Akademik', 23, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
-('teaching_assignments', 'Penugasan Mengajar', '/akademik/penugasan', 'clipboard-list', 'Akademik', 24, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
-
-('class_schedule', 'Jadwal & Kapasitas Kelas', '/kelas/kapasitas', 'layout-grid', 'Akademik', 43, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
-('class_auto_assign', 'Penempatan Kelas Otomatis', '/kelas/penempatan', 'wand-sparkles', 'Akademik', 44, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
-
-('my_teaching_schedule', 'Jadwal Mengajar', '/kelas-ampuan/jadwal', 'clock', 'Pengajaran', 51, (SELECT id FROM auth_schema.menus WHERE code='my_classes'), true),
-('subject_summaries', 'Rekap Nilai Mapel', '/penilaian/rekap', 'chart-column', 'Penilaian', 53, (SELECT id FROM auth_schema.menus WHERE code='student_grades'), true),
-
-('student_promotions', 'Kenaikan & Kelulusan', '/wali-kelas/kenaikan', 'award', 'Perwalian', 62, (SELECT id FROM auth_schema.menus WHERE code='homeroom_class'), true),
-
-('report_calculation', 'Kalkulasi Rapor', '/rapor/kalkulasi', 'calculator', 'Evaluasi', 71, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
-('report_attendance', 'Input Kehadiran Rapor', '/rapor/kehadiran', 'calendar-check-2', 'Evaluasi', 72, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
-('report_publish', 'Publish Rapor', '/rapor/publish', 'send', 'Evaluasi', 73, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
-
-('my_schedule', 'Jadwal Pelajaran', '/siswa/jadwal', 'calendar-clock', 'Akademik', 83, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
-('my_attendance', 'Riwayat Kehadiran', '/siswa/kehadiran', 'calendar-check', 'Akademik', 84, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
-('child_attendance', 'Kehadiran Anak', '/wali/kehadiran', 'calendar-check', 'Pemantauan', 92, (SELECT id FROM auth_schema.menus WHERE code='child_progress'), true),
-('notifications', 'Notifikasi', '/notifikasi', 'bell', 'Umum', 998, NULL, true)
+('dashboard', 'Dashboard', '/dashboard', 'layout-dashboard', 'Umum', 1, NULL, true),
+('admin_roles', 'Kelola Role', '/admin/roles', 'shield', 'Administrasi', 10, NULL, true),
+('academic_years', 'Tahun Ajaran & Periode', '/akademik/tahun-ajaran', 'calendar', 'Akademik', 20, NULL, true),
+('ppdb', 'Penerimaan Siswa (PPDB)', '/ppdb', 'user-plus', 'Penerimaan', 30, NULL, true),
+('transfers', 'Siswa Pindahan (Mutasi)', '/mutasi', 'arrow-left-right', 'Penerimaan', 31, NULL, true),
+('teacher_recruitment', 'Rekrutmen Guru', '/rekrutmen-guru', 'briefcase', 'Kepegawaian', 32, NULL, true),
+('class_rooms', 'Rombongan Belajar', '/kelas', 'school', 'Akademik', 40, NULL, true),
+('my_classes', 'Kelas Ampuan', '/kelas-ampuan', 'book-open', 'Pengajaran', 50, NULL, true),
+('grade_components', 'Komponen Penilaian', '/penilaian/komponen', 'sliders-horizontal', 'Penilaian', 51, NULL, true),
+('student_grades', 'Input Nilai Siswa', '/penilaian/nilai', 'clipboard-check', 'Penilaian', 52, NULL, true),
+('homeroom_class', 'Kelas Perwalian', '/wali-kelas', 'users', 'Perwalian', 60, NULL, true),
+('attendance', 'Rekap Absensi', '/wali-kelas/absensi', 'calendar-check', 'Perwalian', 61, NULL, true),
+('reports', 'Rapor & Kelulusan', '/rapor', 'file-text', 'Evaluasi', 70, NULL, true),
+('my_class_info', 'Kelas & Pengajar', '/siswa/kelas', 'school', 'Akademik', 80, NULL, true),
+('my_grades', 'Progres Nilai', '/siswa/nilai', 'chart-bar', 'Akademik', 81, NULL, true),
+('my_reports', 'Rapor Digital', '/siswa/rapor', 'file-text', 'Akademik', 82, NULL, true),
+('child_progress', 'Progres Belajar Anak', '/wali/progres', 'chart-bar', 'Pemantauan', 90, NULL, true),
+('child_reports', 'Rapor Anak', '/wali/rapor', 'file-text', 'Pemantauan', 91, NULL, true),
+('notifications', 'Notifikasi', '/notifikasi', 'bell', 'Umum', 998, NULL, true),
+('account', 'Pengaturan Akun', '/akun', 'user-cog', 'Umum', 999, NULL, true)
 ON CONFLICT (code) DO UPDATE SET
   label = EXCLUDED.label,
   path = EXCLUDED.path,
@@ -66,19 +48,80 @@ ON CONFLICT (code) DO UPDATE SET
   is_active = EXCLUDED.is_active,
   updated_at = NOW();
 
--- Make some existing menus children for clearer tree (idempotent)
-UPDATE auth_schema.menus SET parent_id = (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), sort_order=40, menu_group='Akademik'
-WHERE code IN ('students','teachers');
-UPDATE auth_schema.menus SET parent_id = (SELECT id FROM auth_schema.menus WHERE code='ppdb'), sort_order=33 WHERE code='ppdb_registration';
-UPDATE auth_schema.menus SET parent_id = (SELECT id FROM auth_schema.menus WHERE code='ppdb'), sort_order=34 WHERE code='ppdb_status';
-UPDATE auth_schema.menus SET parent_id = NULL WHERE code IN ('dashboard','account');
+-- 3. Submenus (parent_id resolved from top-level menus above)
+INSERT INTO auth_schema.menus (code, label, path, icon, menu_group, sort_order, parent_id, is_active)
+VALUES
+('dashboard_overview', 'Ringkasan', '/dashboard/ringkasan', 'activity', 'Umum', 2, (SELECT id FROM auth_schema.menus WHERE code='dashboard'), true),
+('dashboard_announcements', 'Pengumuman', '/dashboard/pengumuman', 'megaphone', 'Umum', 3, (SELECT id FROM auth_schema.menus WHERE code='dashboard'), true),
 
--- Align deprecated Lucide icon names to current Lucide v0.4+ names
-UPDATE auth_schema.menus SET icon = 'sliders-horizontal' WHERE code = 'grade_components';
-UPDATE auth_schema.menus SET icon = 'chart-bar' WHERE code IN ('my_grades', 'child_progress');
-UPDATE auth_schema.menus SET icon = 'circle-check' WHERE code = 'ppdb_status';
+('admin_users', 'Manajemen User', '/admin/users', 'users', 'Administrasi', 11, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
+('admin_permissions', 'Matrix Permission', '/admin/permissions', 'key-round', 'Administrasi', 12, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
+('admin_audit_logs', 'Audit Log', '/admin/audit-logs', 'scroll-text', 'Administrasi', 13, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
+('admin_menus', 'Manajemen Menu', '/admin/menus', 'list-tree', 'Administrasi', 14, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
+('admin_sessions', 'Sesi Aktif', '/admin/sessions', 'monitor-smartphone', 'Administrasi', 15, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
+('admin_settings', 'Pengaturan Sistem', '/admin/settings', 'settings', 'Administrasi', 16, (SELECT id FROM auth_schema.menus WHERE code='admin_roles'), true),
 
--- Permission matrix (actionable API/domain permissions)
+('academic_terms', 'Tahun Ajaran & Term', '/akademik/term', 'calendar-days', 'Akademik', 21, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
+('grade_levels', 'Tingkat / Jenjang Kelas', '/akademik/jenjang', 'layers', 'Akademik', 22, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
+('subjects', 'Mata Pelajaran', '/akademik/mapel', 'book-copy', 'Akademik', 23, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
+('teaching_assignments', 'Penugasan Mengajar', '/akademik/penugasan', 'clipboard-list', 'Akademik', 24, (SELECT id FROM auth_schema.menus WHERE code='academic_years'), true),
+
+('ppdb_periods', 'Periode & Kuota PPDB', '/ppdb/periode', 'calendar-range', 'Penerimaan', 30, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
+('ppdb_applications', 'Daftar Pendaftar', '/ppdb/pendaftar', 'file-input', 'Penerimaan', 31, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
+('ppdb_documents', 'Verifikasi Dokumen', '/ppdb/dokumen', 'file-check-2', 'Penerimaan', 32, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
+('ppdb_enrollments', 'Daftar Ulang & Penempatan', '/ppdb/daftar-ulang', 'user-check', 'Penerimaan', 33, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
+('ppdb_registration', 'Pendaftaran PPDB', '/ppdb/daftar', 'user-plus', 'PPDB', 34, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
+('ppdb_status', 'Status Seleksi PPDB', '/ppdb/status', 'circle-check', 'PPDB', 35, (SELECT id FROM auth_schema.menus WHERE code='ppdb'), true),
+
+('transfers_requests', 'Pengajuan Mutasi', '/mutasi/pengajuan', 'arrow-right-left', 'Penerimaan', 34, (SELECT id FROM auth_schema.menus WHERE code='transfers'), true),
+('transfers_conversions', 'Konversi Nilai Mutasi', '/mutasi/konversi', 'file-diff', 'Penerimaan', 35, (SELECT id FROM auth_schema.menus WHERE code='transfers'), true),
+('teacher_vacancies', 'Lowongan Guru', '/rekrutmen-guru/lowongan', 'megaphone', 'Kepegawaian', 36, (SELECT id FROM auth_schema.menus WHERE code='teacher_recruitment'), true),
+('teacher_applications', 'Lamaran Guru', '/rekrutmen-guru/lamaran', 'inbox', 'Kepegawaian', 37, (SELECT id FROM auth_schema.menus WHERE code='teacher_recruitment'), true),
+
+('students', 'Data Siswa', '/siswa', 'users', 'Akademik', 41, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
+('teachers', 'Data Guru', '/guru', 'graduation-cap', 'Akademik', 42, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
+('class_schedule', 'Jadwal & Kapasitas Kelas', '/kelas/kapasitas', 'layout-grid', 'Akademik', 43, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
+('class_auto_assign', 'Penempatan Kelas Otomatis', '/kelas/penempatan', 'wand-sparkles', 'Akademik', 44, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
+
+('my_teaching_schedule', 'Jadwal Mengajar', '/kelas-ampuan/jadwal', 'clock', 'Pengajaran', 51, (SELECT id FROM auth_schema.menus WHERE code='my_classes'), true),
+('grade_components_weights', 'Bobot Penilaian', '/penilaian/komponen/bobot', 'scale', 'Penilaian', 52, (SELECT id FROM auth_schema.menus WHERE code='grade_components'), true),
+('grade_components_rubrics', 'Rubrik & KKM', '/penilaian/komponen/rubrik', 'list-checks', 'Penilaian', 53, (SELECT id FROM auth_schema.menus WHERE code='grade_components'), true),
+('subject_summaries', 'Rekap Nilai Mapel', '/penilaian/rekap', 'chart-column', 'Penilaian', 54, (SELECT id FROM auth_schema.menus WHERE code='student_grades'), true),
+
+('student_promotions', 'Kenaikan & Kelulusan', '/wali-kelas/kenaikan', 'award', 'Perwalian', 62, (SELECT id FROM auth_schema.menus WHERE code='homeroom_class'), true),
+('attendance_daily', 'Input Absensi Harian', '/wali-kelas/absensi/harian', 'calendar-plus', 'Perwalian', 63, (SELECT id FROM auth_schema.menus WHERE code='attendance'), true),
+('attendance_recap', 'Rekap Ketidakhadiran', '/wali-kelas/absensi/rekap', 'clipboard-list', 'Perwalian', 64, (SELECT id FROM auth_schema.menus WHERE code='attendance'), true),
+
+('report_calculation', 'Kalkulasi Rapor', '/rapor/kalkulasi', 'calculator', 'Evaluasi', 71, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
+('report_attendance', 'Input Kehadiran Rapor', '/rapor/kehadiran', 'calendar-check-2', 'Evaluasi', 72, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
+('report_publish', 'Publish Rapor', '/rapor/publish', 'send', 'Evaluasi', 73, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
+
+('my_schedule', 'Jadwal Pelajaran', '/siswa/jadwal', 'calendar-clock', 'Akademik', 83, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
+('my_attendance', 'Riwayat Kehadiran', '/siswa/kehadiran', 'calendar-check', 'Akademik', 84, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
+('my_grades_assignments', 'Nilai Tugas & Ujian', '/siswa/nilai/tugas', 'file-spreadsheet', 'Akademik', 85, (SELECT id FROM auth_schema.menus WHERE code='my_grades'), true),
+('my_grades_transcript', 'Rekap Nilai Semester', '/siswa/nilai/rekap', 'award', 'Akademik', 86, (SELECT id FROM auth_schema.menus WHERE code='my_grades'), true),
+('my_reports_history', 'Arsip Rapor', '/siswa/rapor/arsip', 'archive', 'Akademik', 87, (SELECT id FROM auth_schema.menus WHERE code='my_reports'), true),
+('my_reports_download', 'Unduh Rapor PDF', '/siswa/rapor/unduh', 'download', 'Akademik', 88, (SELECT id FROM auth_schema.menus WHERE code='my_reports'), true),
+
+('child_attendance', 'Kehadiran Anak', '/wali/kehadiran', 'calendar-check', 'Pemantauan', 92, (SELECT id FROM auth_schema.menus WHERE code='child_progress'), true),
+('child_reports_summary', 'Ringkasan Capaian', '/wali/rapor/ringkasan', 'chart-line', 'Pemantauan', 93, (SELECT id FROM auth_schema.menus WHERE code='child_reports'), true),
+('child_reports_download', 'Unduh Rapor Anak', '/wali/rapor/unduh', 'download', 'Pemantauan', 94, (SELECT id FROM auth_schema.menus WHERE code='child_reports'), true),
+
+('notifications_unread', 'Belum Dibaca', '/notifikasi/belum-dibaca', 'bell-dot', 'Umum', 998, (SELECT id FROM auth_schema.menus WHERE code='notifications'), true),
+('notifications_preferences', 'Preferensi Notifikasi', '/notifikasi/preferensi', 'sliders-horizontal', 'Umum', 999, (SELECT id FROM auth_schema.menus WHERE code='notifications'), true),
+('account_profile', 'Profil Saya', '/akun/profil', 'user', 'Umum', 1000, (SELECT id FROM auth_schema.menus WHERE code='account'), true),
+('account_security', 'Keamanan & Password', '/akun/keamanan', 'lock', 'Umum', 1001, (SELECT id FROM auth_schema.menus WHERE code='account'), true)
+ON CONFLICT (code) DO UPDATE SET
+  label = EXCLUDED.label,
+  path = EXCLUDED.path,
+  icon = EXCLUDED.icon,
+  menu_group = EXCLUDED.menu_group,
+  sort_order = EXCLUDED.sort_order,
+  parent_id = EXCLUDED.parent_id,
+  is_active = EXCLUDED.is_active,
+  updated_at = NOW();
+
+-- 4. Permission matrix (actionable API/domain permissions)
 INSERT INTO auth_schema.permissions (code, name, description) VALUES
 ('auth.users.read', 'Read Users', 'View users'),
 ('auth.users.manage', 'Manage Users', 'Create/update/disable users'),
@@ -109,7 +152,7 @@ ON CONFLICT (code) DO UPDATE SET
   description = EXCLUDED.description,
   updated_at = NOW();
 
--- Rebuild role_permissions baseline for core roles
+-- 5. Rebuild role_permissions baseline for core roles
 DELETE FROM auth_schema.role_permissions
 WHERE role_id IN (SELECT id FROM auth_schema.roles WHERE code IN ('ADMIN','OPERATOR','TEACHER','HOMEROOM_TEACHER','STUDENT','GUARDIAN','APPLICANT'));
 
@@ -140,13 +183,16 @@ SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.c
 INSERT INTO auth_schema.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN ('ppdb.public.apply') WHERE r.code='APPLICANT' ON CONFLICT DO NOTHING;
 
--- Rebuild role-menu mapping for core roles
+-- 6. Rebuild role-menu mapping for core roles
 DELETE FROM auth_schema.role_menus
 WHERE role_id IN (SELECT id FROM auth_schema.roles WHERE code IN ('ADMIN','OPERATOR','TEACHER','HOMEROOM_TEACHER','STUDENT','GUARDIAN','APPLICANT'));
 
 INSERT INTO auth_schema.role_menus(role_id, menu_id)
 SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN (
-  'dashboard','notifications','account','admin_roles','admin_users','admin_permissions','admin_audit_logs','admin_menus','admin_sessions','admin_settings',
+  'dashboard','dashboard_overview','dashboard_announcements',
+  'notifications','notifications_unread','notifications_preferences',
+  'account','account_profile','account_security',
+  'admin_roles','admin_users','admin_permissions','admin_audit_logs','admin_menus','admin_sessions','admin_settings',
   'academic_years','academic_terms','grade_levels','subjects','teaching_assignments',
   'ppdb','ppdb_periods','ppdb_applications','ppdb_documents','ppdb_enrollments',
   'transfers','transfers_requests','transfers_conversions','teacher_recruitment','teacher_vacancies','teacher_applications',
@@ -155,7 +201,10 @@ SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN
 
 INSERT INTO auth_schema.role_menus(role_id, menu_id)
 SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN (
-  'dashboard','notifications','account','academic_years','academic_terms','grade_levels','subjects','teaching_assignments',
+  'dashboard','dashboard_overview','dashboard_announcements',
+  'notifications','notifications_unread','notifications_preferences',
+  'account','account_profile','account_security',
+  'academic_years','academic_terms','grade_levels','subjects','teaching_assignments',
   'ppdb','ppdb_periods','ppdb_applications','ppdb_documents','ppdb_enrollments',
   'transfers','transfers_requests','transfers_conversions','teacher_recruitment','teacher_vacancies','teacher_applications',
   'class_rooms','class_schedule','class_auto_assign','students','teachers'
@@ -163,31 +212,49 @@ SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN
 
 INSERT INTO auth_schema.role_menus(role_id, menu_id)
 SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN (
-  'dashboard','notifications','account','my_classes','my_teaching_schedule','grade_components','student_grades','subject_summaries'
+  'dashboard','dashboard_overview','dashboard_announcements',
+  'notifications','notifications_unread','notifications_preferences',
+  'account','account_profile','account_security',
+  'my_classes','my_teaching_schedule','grade_components','grade_components_weights','grade_components_rubrics','student_grades','subject_summaries'
 ) WHERE r.code='TEACHER' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_menus(role_id, menu_id)
 SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN (
-  'dashboard','notifications','account','homeroom_class','attendance','student_promotions',
+  'dashboard','dashboard_overview','dashboard_announcements',
+  'notifications','notifications_unread','notifications_preferences',
+  'account','account_profile','account_security',
+  'homeroom_class','attendance','attendance_daily','attendance_recap','student_promotions',
   'reports','report_calculation','report_attendance','report_publish','my_classes','my_teaching_schedule','student_grades','subject_summaries'
 ) WHERE r.code='HOMEROOM_TEACHER' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_menus(role_id, menu_id)
 SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN (
-  'dashboard','notifications','account','my_class_info','my_grades','my_reports','my_schedule','my_attendance'
+  'dashboard','dashboard_overview','dashboard_announcements',
+  'notifications','notifications_unread','notifications_preferences',
+  'account','account_profile','account_security',
+  'my_class_info','my_schedule','my_attendance',
+  'my_grades','my_grades_assignments','my_grades_transcript',
+  'my_reports','my_reports_history','my_reports_download'
 ) WHERE r.code='STUDENT' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_menus(role_id, menu_id)
 SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN (
-  'dashboard','notifications','account','child_progress','child_reports','child_attendance'
+  'dashboard','dashboard_overview','dashboard_announcements',
+  'notifications','notifications_unread','notifications_preferences',
+  'account','account_profile','account_security',
+  'child_progress','child_attendance',
+  'child_reports','child_reports_summary','child_reports_download'
 ) WHERE r.code='GUARDIAN' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_menus(role_id, menu_id)
 SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN (
-  'dashboard','notifications','account','ppdb','ppdb_registration','ppdb_status'
+  'dashboard','dashboard_overview','dashboard_announcements',
+  'notifications','notifications_unread','notifications_preferences',
+  'account','account_profile','account_security',
+  'ppdb','ppdb_registration','ppdb_status'
 ) WHERE r.code='APPLICANT' ON CONFLICT DO NOTHING;
 
--- Sample users (DEV ONLY). Password for all: Password123!
+-- 7. Sample users (DEV ONLY). Password for all: Password123!
 WITH creds AS (
   SELECT crypt('Password123!', gen_salt('bf', 10)) AS pwd
 )

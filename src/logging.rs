@@ -5,8 +5,15 @@
 /// - `APP_NAME`: application folder name (default: `alurdidik`)
 /// - `LOG_PATH`: full `<root>/<app_name>` override (e.g. `/var/log/alurdidik` -> `/var/log/alurdidik/YYYY/MM/YYYY-MM-DD.log`)
 /// - `RUST_LOG`: log level filter (default: `info,backend=debug,sqlx=warn`)
-use axum::{extract::Request, middleware::Next, response::Response};
+use axum::{
+    body::{Body, to_bytes},
+    extract::Request,
+    http::header,
+    middleware::Next,
+    response::Response,
+};
 use log::{Level, Metadata, Record};
+use serde_json::Value;
 use sqlx::types::chrono::{Local, NaiveDate};
 use std::{
     env,
@@ -155,19 +162,170 @@ pub fn init_logging() -> WorkerGuard {
 }
 
 /// Axum middleware that logs HTTP method, path, status code, and latency.
+const MAX_LOG_BODY_BYTES: usize = 64 * 1024;
+const MAX_LOG_CHARS: usize = 2048;
+
+fn is_sensitive_key(key: &str) -> bool {
+    let lower = key.trim().to_ascii_lowercase();
+    lower.contains("password")
+        || lower.contains("token")
+        || lower.contains("secret")
+        || lower.contains("authorization")
+        || lower.contains("cookie")
+        || lower.contains("api_key")
+        || lower.contains("jwt")
+}
+
+fn redact_json_value(val: &mut Value) {
+    match val {
+        Value::Object(map) => {
+            for (k, v) in map.iter_mut() {
+                if is_sensitive_key(k) {
+                    *v = Value::String("[REDACTED]".to_string());
+                } else {
+                    redact_json_value(v);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items.iter_mut() {
+                redact_json_value(item);
+            }
+        }
+        _ => {}
+    }
+}
+
+fn truncate_for_log(s: String) -> String {
+    if s.chars().count() <= MAX_LOG_CHARS {
+        return s;
+    }
+    let truncated: String = s.chars().take(MAX_LOG_CHARS).collect();
+    format!("{truncated}...[truncated]")
+}
+
+fn sanitize_query_for_log(query: Option<&str>) -> String {
+    let Some(q) = query.filter(|q| !q.is_empty()) else {
+        return String::new();
+    };
+    q.split('&')
+        .map(|pair| match pair.split_once('=') {
+            Some((k, _)) if is_sensitive_key(k) => format!("{k}=[REDACTED]"),
+            _ => pair.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("&")
+}
+
+fn should_log_content_type(content_type: Option<&str>) -> bool {
+    let Some(ct) = content_type else {
+        return true;
+    };
+    let lower = ct.to_ascii_lowercase();
+    lower.contains("application/json")
+        || lower.contains("text/plain")
+        || lower.contains("application/x-www-form-urlencoded")
+}
+
+fn sanitize_body_for_log(bytes: &[u8], content_type: Option<&str>) -> String {
+    if bytes.is_empty() {
+        return String::new();
+    }
+    if !should_log_content_type(content_type) {
+        return format!("[binary/non-json {} bytes]", bytes.len());
+    }
+    if let Ok(mut json) = serde_json::from_slice::<Value>(bytes) {
+        redact_json_value(&mut json);
+        return truncate_for_log(json.to_string());
+    }
+    let text = String::from_utf8_lossy(bytes);
+    if content_type
+        .map(|c| c.to_ascii_lowercase().contains("x-www-form-urlencoded"))
+        .unwrap_or(false)
+    {
+        return truncate_for_log(sanitize_query_for_log(Some(&text)));
+    }
+    truncate_for_log(text.into_owned())
+}
+
 pub async fn http_logging_middleware(req: Request, next: Next) -> Response {
     let method = req.method().clone();
-    let uri = req.uri().path().to_string();
+    let path = req.uri().path().to_string();
+    let query = sanitize_query_for_log(req.uri().query());
     let start = Instant::now();
+
+    let skip_body = path.starts_with("/docs") || path.starts_with("/api-docs");
+
+    let (req, req_body_log) = if skip_body {
+        (req, String::new())
+    } else {
+        let req_ct = req
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let (parts, body) = req.into_parts();
+        match to_bytes(body, MAX_LOG_BODY_BYTES).await {
+            Ok(bytes) => {
+                let sanitized = sanitize_body_for_log(&bytes, req_ct.as_deref());
+                (Request::from_parts(parts, Body::from(bytes)), sanitized)
+            }
+            Err(_) => {
+                return Response::builder()
+                    .status(axum::http::StatusCode::PAYLOAD_TOO_LARGE)
+                    .body(Body::from("Request body too large"))
+                    .unwrap_or_else(|_| Response::new(Body::empty()));
+            }
+        }
+    };
 
     let response = next.run(req).await;
     let status = response.status();
     let latency_ms = start.elapsed().as_millis();
 
-    if status.is_server_error() {
-        warn!(%method, path = %uri, status = status.as_u16(), latency_ms, "HTTP request completed with server error");
+    let (response, res_body_log) = if skip_body {
+        (response, String::new())
     } else {
-        info!(%method, path = %uri, status = status.as_u16(), latency_ms, "HTTP request completed");
+        let res_ct = response
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let (parts, body) = response.into_parts();
+        match to_bytes(body, MAX_LOG_BODY_BYTES).await {
+            Ok(bytes) => {
+                let sanitized = sanitize_body_for_log(&bytes, res_ct.as_deref());
+                (Response::from_parts(parts, Body::from(bytes)), sanitized)
+            }
+            Err(_) => (
+                Response::from_parts(parts, Body::empty()),
+                "[response body omitted: too large or unreadable]".to_string(),
+            ),
+        }
+    };
+
+    if status.is_server_error() {
+        warn!(
+            %method,
+            path = %path,
+            query = %query,
+            status = status.as_u16(),
+            latency_ms,
+            request_body = %req_body_log,
+            response_body = %res_body_log,
+            "HTTP request completed with server error"
+        );
+    } else {
+        info!(
+            %method,
+            path = %path,
+            query = %query,
+            status = status.as_u16(),
+            latency_ms,
+            request_body = %req_body_log,
+            response_body = %res_body_log,
+            "HTTP request completed"
+        );
     }
 
     response
@@ -329,5 +487,37 @@ mod tests {
             dated_log_file_path(&target, date),
             PathBuf::from("logs/alurdidik/2026/12/2026-12-15.log")
         );
+    }
+
+    #[test]
+    fn sanitize_body_redacts_sensitive_fields_recursively() {
+        let raw = br#"{
+            "username": "admin",
+            "password": "SecretPassword1!",
+            "nested": {
+                "access_token": "jwt.abc.def",
+                "refresh_token": "ref-123",
+                "verification_token": "ver-456",
+                "reset_token": "rst-789"
+            },
+            "remember_me": true
+        }"#;
+
+        let sanitized = sanitize_body_for_log(raw, Some("application/json"));
+        let parsed: Value = serde_json::from_str(&sanitized).expect("valid json");
+
+        assert_eq!(parsed["username"], "admin");
+        assert_eq!(parsed["remember_me"], true);
+        assert_eq!(parsed["password"], "[REDACTED]");
+        assert_eq!(parsed["nested"]["access_token"], "[REDACTED]");
+        assert_eq!(parsed["nested"]["refresh_token"], "[REDACTED]");
+        assert_eq!(parsed["nested"]["verification_token"], "[REDACTED]");
+        assert_eq!(parsed["nested"]["reset_token"], "[REDACTED]");
+    }
+
+    #[test]
+    fn sanitize_query_redacts_tokens_and_passwords() {
+        let sanitized = sanitize_query_for_log(Some("token=abc123&page=2&password=xyz"));
+        assert_eq!(sanitized, "token=[REDACTED]&page=2&password=[REDACTED]");
     }
 }

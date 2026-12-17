@@ -61,6 +61,7 @@ pub struct SessionRow {
     pub revoked_at: Option<DateTime<Utc>>,
     pub expires_at: DateTime<Utc>,
     pub replaced_by_session_id: Option<Uuid>,
+    pub remember_me: bool,
 }
 
 #[derive(sqlx::FromRow)]

@@ -4,6 +4,16 @@ use serde_json::Value;
 use sqlx::{Pool, Postgres};
 use utoipa::ToSchema;
 
+macro_rules! academic_sql {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/queries/academic/",
+            $name
+        ))
+    };
+}
+
 #[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
 pub struct AdmissionSummaryItem {
     pub id: i64,
@@ -390,90 +400,46 @@ pub async fn list_admissions(
     academic_year_id: Option<i64>,
     status: Option<&str>,
 ) -> Result<Vec<AdmissionSummaryItem>, String> {
-    sqlx::query_as::<_, AdmissionSummaryItem>(
-        r#"
-        SELECT
-            id, registration_number, academic_year_id, full_name,
-            gender::text AS gender, admission_track, status,
-            target_grade_level_id, target_class_room_id,
-            submitted_at::text AS submitted_at
-        FROM academic_schema.admissions
-        WHERE ($1::bigint IS NULL OR academic_year_id = $1)
-          AND ($2::text IS NULL OR status = UPPER($2))
-        ORDER BY id DESC
-        "#,
-    )
-    .bind(academic_year_id)
-    .bind(status)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AdmissionSummaryItem>(academic_sql!("list_admissions.sql"))
+        .bind(academic_year_id)
+        .bind(status)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn get_admission_detail(
     pool: &Pool<Postgres>,
     id: i64,
 ) -> Result<AdmissionSummaryItem, String> {
-    sqlx::query_as::<_, AdmissionSummaryItem>(
-        r#"
-        SELECT
-            id, registration_number, academic_year_id, full_name,
-            gender::text AS gender, admission_track, status,
-            target_grade_level_id, target_class_room_id,
-            submitted_at::text AS submitted_at
-        FROM academic_schema.admissions
-        WHERE id = $1
-        "#,
-    )
-    .bind(id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "Admission not found".to_string())
+    sqlx::query_as::<_, AdmissionSummaryItem>(academic_sql!("get_admission_detail.sql"))
+        .bind(id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Admission not found".to_string())
 }
 
 pub async fn list_admission_periods(
     pool: &Pool<Postgres>,
     academic_year_id: Option<i64>,
 ) -> Result<Vec<AdmissionPeriodItem>, String> {
-    sqlx::query_as::<_, AdmissionPeriodItem>(
-        r#"
-        SELECT
-            id, academic_year_id, name, grade_level_id, admission_type,
-            registration_start_at::text AS registration_start_at,
-            registration_end_at::text AS registration_end_at,
-            is_active
-        FROM academic_schema.admission_periods
-        WHERE ($1::bigint IS NULL OR academic_year_id = $1)
-        ORDER BY id DESC
-        "#,
-    )
-    .bind(academic_year_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AdmissionPeriodItem>(academic_sql!("list_admission_periods.sql"))
+        .bind(academic_year_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_admission_quotas(
     pool: &Pool<Postgres>,
     admission_period_id: i64,
 ) -> Result<Vec<AdmissionQuotaItem>, String> {
-    sqlx::query_as::<_, AdmissionQuotaItem>(
-        r#"
-        SELECT
-            id, admission_period_id, track, grade_level_id,
-            quota_total, quota_used,
-            GREATEST(quota_total - quota_used, 0) AS quota_remaining,
-            is_active
-        FROM academic_schema.admission_quotas
-        WHERE admission_period_id = $1
-        ORDER BY track ASC
-        "#,
-    )
-    .bind(admission_period_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AdmissionQuotaItem>(academic_sql!("list_admission_quotas.sql"))
+        .bind(admission_period_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// List active PPDB admission periods for public applicants.
@@ -481,23 +447,11 @@ pub async fn list_active_admission_periods(
     pool: &Pool<Postgres>,
     academic_year_id: Option<i64>,
 ) -> Result<Vec<AdmissionPeriodItem>, AppError> {
-    sqlx::query_as::<_, AdmissionPeriodItem>(
-        r#"
-        SELECT
-            id, academic_year_id, name, grade_level_id, admission_type,
-            registration_start_at::text AS registration_start_at,
-            registration_end_at::text AS registration_end_at,
-            is_active
-        FROM academic_schema.admission_periods
-        WHERE is_active = TRUE
-          AND ($1::bigint IS NULL OR academic_year_id = $1)
-        ORDER BY id DESC
-        "#,
-    )
-    .bind(academic_year_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))
+    sqlx::query_as::<_, AdmissionPeriodItem>(academic_sql!("list_active_admission_periods.sql"))
+        .bind(academic_year_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))
 }
 
 /// List active PPDB admission quotas for a specific period.
@@ -505,56 +459,31 @@ pub async fn list_active_admission_quotas(
     pool: &Pool<Postgres>,
     admission_period_id: i64,
 ) -> Result<Vec<AdmissionQuotaItem>, AppError> {
-    sqlx::query_as::<_, AdmissionQuotaItem>(
-        r#"
-        SELECT
-            id, admission_period_id, track, grade_level_id,
-            quota_total, quota_used,
-            GREATEST(quota_total - quota_used, 0) AS quota_remaining,
-            is_active
-        FROM academic_schema.admission_quotas
-        WHERE admission_period_id = $1
-          AND is_active = TRUE
-        ORDER BY track ASC
-        "#,
-    )
-    .bind(admission_period_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))
+    sqlx::query_as::<_, AdmissionQuotaItem>(academic_sql!("list_active_admission_quotas.sql"))
+        .bind(admission_period_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))
 }
 
 /// List active academic years for public PPDB forms.
 pub async fn list_active_academic_years(
     pool: &Pool<Postgres>,
 ) -> Result<Vec<AcademicYearItem>, AppError> {
-    sqlx::query_as::<_, AcademicYearItem>(
-        r#"
-        SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, term_system, is_active
-        FROM academic_schema.academic_years
-        WHERE is_active = TRUE
-        ORDER BY id DESC
-        "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))
+    sqlx::query_as::<_, AcademicYearItem>(academic_sql!("list_active_academic_years.sql"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))
 }
 
 /// List grade levels for public PPDB registration forms.
 pub async fn list_public_grade_levels(
     pool: &Pool<Postgres>,
 ) -> Result<Vec<GradeLevelItem>, AppError> {
-    sqlx::query_as::<_, GradeLevelItem>(
-        r#"
-        SELECT id, level_order, name, is_graduation_level
-        FROM academic_schema.grade_levels
-        ORDER BY level_order ASC
-        "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))
+    sqlx::query_as::<_, GradeLevelItem>(academic_sql!("list_grade_levels.sql"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))
 }
 
 /// Resolve admission ID by registration number for public document uploads.
@@ -567,14 +496,12 @@ pub async fn resolve_public_admission_id(
         return Err(AppError::bad_request("registration_number is required"));
     }
 
-    sqlx::query_scalar::<_, i64>(
-        "SELECT id FROM academic_schema.admissions WHERE UPPER(registration_number) = $1",
-    )
-    .bind(&reg_no)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Admission registration not found"))
+    sqlx::query_scalar::<_, i64>(academic_sql!("resolve_public_admission_id.sql"))
+        .bind(&reg_no)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::not_found("Admission registration not found"))
 }
 
 /// Look up public PPDB admission status, documents, and timeline by registration number (omits sensitive PII).
@@ -587,47 +514,26 @@ pub async fn get_public_admission_status(
         return Err(AppError::bad_request("registration_number is required"));
     }
 
-    let row = sqlx::query_as::<_, PublicAdmissionStatusRow>(
-        r#"
-        SELECT
-            id, registration_number, academic_year_id, admission_period_id,
-            full_name, admission_track, status, target_grade_level_id,
-            submitted_at::text AS submitted_at
-        FROM academic_schema.admissions
-        WHERE UPPER(registration_number) = $1
-        "#,
-    )
+    let row = sqlx::query_as::<_, PublicAdmissionStatusRow>(academic_sql!(
+        "get_public_admission_status.sql"
+    ))
     .bind(&reg_no)
     .fetch_optional(pool)
     .await
     .map_err(|e| AppError::database(e.to_string()))?
     .ok_or_else(|| AppError::not_found("Admission registration not found"))?;
 
-    let documents = sqlx::query_as::<_, PublicAdmissionDocumentItem>(
-        r#"
-        SELECT
-            id, document_type, file_url, verification_status, notes,
-            created_at::text AS created_at
-        FROM academic_schema.admission_documents
-        WHERE admission_id = $1
-        ORDER BY id ASC
-        "#,
-    )
+    let documents = sqlx::query_as::<_, PublicAdmissionDocumentItem>(academic_sql!(
+        "list_public_admission_documents.sql"
+    ))
     .bind(row.id)
     .fetch_all(pool)
     .await
     .map_err(|e| AppError::database(e.to_string()))?;
 
-    let status_history = sqlx::query_as::<_, PublicAdmissionStatusHistoryItem>(
-        r#"
-        SELECT
-            from_status, to_status, reason,
-            created_at::text AS created_at
-        FROM academic_schema.admission_status_history
-        WHERE admission_id = $1
-        ORDER BY id ASC
-        "#,
-    )
+    let status_history = sqlx::query_as::<_, PublicAdmissionStatusHistoryItem>(academic_sql!(
+        "list_public_admission_status_history.sql"
+    ))
     .bind(row.id)
     .fetch_all(pool)
     .await
@@ -653,28 +559,15 @@ pub async fn verify_admission_document(
     id: i64,
     req: &VerifyDocumentRequest,
 ) -> Result<VerifyDocumentResponse, String> {
-    sqlx::query_as::<_, VerifyDocumentResponse>(
-        r#"
-        UPDATE academic_schema.admission_documents
-        SET
-            verification_status = UPPER($2),
-            verified_by = COALESCE($3, verified_by),
-            verified_at = NOW(),
-            notes = COALESCE($4, notes)
-        WHERE id = $1
-        RETURNING
-            id, admission_id, document_type, verification_status,
-            verified_at::text AS verified_at, notes
-        "#,
-    )
-    .bind(id)
-    .bind(req.verification_status.trim())
-    .bind(req.verified_by)
-    .bind(req.notes.as_deref())
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "Admission document not found".to_string())
+    sqlx::query_as::<_, VerifyDocumentResponse>(academic_sql!("verify_admission_document.sql"))
+        .bind(id)
+        .bind(req.verification_status.trim())
+        .bind(req.verified_by)
+        .bind(req.notes.as_deref())
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Admission document not found".to_string())
 }
 
 pub async fn list_transfers(
@@ -682,23 +575,12 @@ pub async fn list_transfers(
     academic_year_id: Option<i64>,
     status: Option<&str>,
 ) -> Result<Vec<TransferItem>, String> {
-    sqlx::query_as::<_, TransferItem>(
-        r#"
-        SELECT
-            id, admission_id, student_id, origin_school_name, origin_nisn,
-            target_academic_year_id, target_grade_level_id, target_class_room_id,
-            documents_verified, status, notes
-        FROM academic_schema.student_transfers
-        WHERE ($1::bigint IS NULL OR target_academic_year_id = $1)
-          AND ($2::text IS NULL OR status = UPPER($2))
-        ORDER BY id DESC
-        "#,
-    )
-    .bind(academic_year_id)
-    .bind(status)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TransferItem>(academic_sql!("list_transfers.sql"))
+        .bind(academic_year_id)
+        .bind(status)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn decide_transfer(
@@ -706,28 +588,15 @@ pub async fn decide_transfer(
     id: i64,
     req: &TransferDecisionRequest,
 ) -> Result<TransferItem, String> {
-    sqlx::query_as::<_, TransferItem>(
-        r#"
-        UPDATE academic_schema.student_transfers
-        SET
-            status = UPPER($2),
-            documents_verified = COALESCE($3, documents_verified),
-            notes = COALESCE($4, notes)
-        WHERE id = $1
-        RETURNING
-            id, admission_id, student_id, origin_school_name, origin_nisn,
-            target_academic_year_id, target_grade_level_id, target_class_room_id,
-            documents_verified, status, notes
-        "#,
-    )
-    .bind(id)
-    .bind(req.status.trim())
-    .bind(req.documents_verified)
-    .bind(req.notes.as_deref())
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "Transfer request not found".to_string())
+    sqlx::query_as::<_, TransferItem>(academic_sql!("decide_transfer.sql"))
+        .bind(id)
+        .bind(req.status.trim())
+        .bind(req.documents_verified)
+        .bind(req.notes.as_deref())
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "Transfer request not found".to_string())
 }
 
 pub async fn list_teacher_vacancies(
@@ -735,22 +604,12 @@ pub async fn list_teacher_vacancies(
     academic_year_id: Option<i64>,
     status: Option<&str>,
 ) -> Result<Vec<TeacherVacancyItem>, String> {
-    sqlx::query_as::<_, TeacherVacancyItem>(
-        r#"
-        SELECT
-            id, academic_year_id, subject_id, grade_level_id,
-            position_title, employment_type, quota, status
-        FROM academic_schema.teacher_vacancies
-        WHERE ($1::bigint IS NULL OR academic_year_id = $1)
-          AND ($2::text IS NULL OR status = UPPER($2))
-        ORDER BY id DESC
-        "#,
-    )
-    .bind(academic_year_id)
-    .bind(status)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeacherVacancyItem>(academic_sql!("list_teacher_vacancies.sql"))
+        .bind(academic_year_id)
+        .bind(status)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_teacher_applications(
@@ -758,224 +617,131 @@ pub async fn list_teacher_applications(
     vacancy_id: Option<i64>,
     status: Option<&str>,
 ) -> Result<Vec<TeacherApplicationItem>, String> {
-    sqlx::query_as::<_, TeacherApplicationItem>(
-        r#"
-        SELECT
-            id, vacancy_id, full_name, email, phone,
-            education_level, major, years_experience, status
-        FROM academic_schema.teacher_applications
-        WHERE ($1::bigint IS NULL OR vacancy_id = $1)
-          AND ($2::text IS NULL OR status = UPPER($2))
-        ORDER BY id DESC
-        "#,
-    )
-    .bind(vacancy_id)
-    .bind(status)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeacherApplicationItem>(academic_sql!("list_teacher_applications.sql"))
+        .bind(vacancy_id)
+        .bind(status)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_academic_years(pool: &Pool<Postgres>) -> Result<Vec<AcademicYearItem>, String> {
-    sqlx::query_as::<_, AcademicYearItem>(
-        r#"
-        SELECT
-            id, name, start_date::text AS start_date, end_date::text AS end_date,
-            term_system, is_active
-        FROM academic_schema.academic_years
-        ORDER BY start_date DESC
-        "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AcademicYearItem>(academic_sql!("list_academic_years.sql"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_academic_year(
     pool: &Pool<Postgres>,
     req: &CreateAcademicYearRequest,
 ) -> Result<AcademicYearItem, String> {
-    sqlx::query_as::<_, AcademicYearItem>(
-        r#"
-        INSERT INTO academic_schema.academic_years (name, start_date, end_date, term_system, is_active)
-        VALUES ($1, $2::date, $3::date, UPPER($4), COALESCE($5, FALSE))
-        RETURNING
-            id, name, start_date::text AS start_date, end_date::text AS end_date,
-            term_system, is_active
-        "#,
-    )
-    .bind(req.name.trim())
-    .bind(req.start_date.trim())
-    .bind(req.end_date.trim())
-    .bind(req.term_system.trim())
-    .bind(req.is_active)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AcademicYearItem>(academic_sql!("create_academic_year.sql"))
+        .bind(req.name.trim())
+        .bind(req.start_date.trim())
+        .bind(req.end_date.trim())
+        .bind(req.term_system.trim())
+        .bind(req.is_active)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_academic_terms(
     pool: &Pool<Postgres>,
     academic_year_id: Option<i64>,
 ) -> Result<Vec<AcademicTermItem>, String> {
-    sqlx::query_as::<_, AcademicTermItem>(
-        r#"
-        SELECT
-            id, academic_year_id, name, sequence_number, is_final_term, is_active,
-            start_date::text AS start_date, end_date::text AS end_date
-        FROM academic_schema.academic_terms
-        WHERE ($1::bigint IS NULL OR academic_year_id = $1)
-        ORDER BY sequence_number ASC
-        "#,
-    )
-    .bind(academic_year_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AcademicTermItem>(academic_sql!("list_academic_terms.sql"))
+        .bind(academic_year_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_academic_term(
     pool: &Pool<Postgres>,
     req: &CreateAcademicTermRequest,
 ) -> Result<AcademicTermItem, String> {
-    sqlx::query_as::<_, AcademicTermItem>(
-        r#"
-        INSERT INTO academic_schema.academic_terms (
-            academic_year_id, name, sequence_number, is_final_term, is_active, start_date, end_date
-        )
-        VALUES ($1, $2, $3, COALESCE($4, FALSE), COALESCE($5, FALSE), $6::date, $7::date)
-        RETURNING
-            id, academic_year_id, name, sequence_number, is_final_term, is_active,
-            start_date::text AS start_date, end_date::text AS end_date
-        "#,
-    )
-    .bind(req.academic_year_id)
-    .bind(req.name.trim())
-    .bind(req.sequence_number)
-    .bind(req.is_final_term)
-    .bind(req.is_active)
-    .bind(req.start_date.trim())
-    .bind(req.end_date.trim())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AcademicTermItem>(academic_sql!("create_academic_term.sql"))
+        .bind(req.academic_year_id)
+        .bind(req.name.trim())
+        .bind(req.sequence_number)
+        .bind(req.is_final_term)
+        .bind(req.is_active)
+        .bind(req.start_date.trim())
+        .bind(req.end_date.trim())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_grade_levels(pool: &Pool<Postgres>) -> Result<Vec<GradeLevelItem>, String> {
-    sqlx::query_as::<_, GradeLevelItem>(
-        r#"
-        SELECT id, level_order, name, is_graduation_level
-        FROM academic_schema.grade_levels
-        ORDER BY level_order ASC
-        "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, GradeLevelItem>(academic_sql!("list_grade_levels.sql"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_grade_level(
     pool: &Pool<Postgres>,
     req: &CreateGradeLevelRequest,
 ) -> Result<GradeLevelItem, String> {
-    sqlx::query_as::<_, GradeLevelItem>(
-        r#"
-        INSERT INTO academic_schema.grade_levels (level_order, name, is_graduation_level)
-        VALUES ($1, $2, COALESCE($3, FALSE))
-        RETURNING id, level_order, name, is_graduation_level
-        "#,
-    )
-    .bind(req.level_order)
-    .bind(req.name.trim())
-    .bind(req.is_graduation_level)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, GradeLevelItem>(academic_sql!("create_grade_level.sql"))
+        .bind(req.level_order)
+        .bind(req.name.trim())
+        .bind(req.is_graduation_level)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_subjects(pool: &Pool<Postgres>) -> Result<Vec<SubjectItem>, String> {
-    sqlx::query_as::<_, SubjectItem>(
-        r#"
-        SELECT
-            id, code, name, subject_group,
-            minimum_passing_grade::double precision AS minimum_passing_grade
-        FROM academic_schema.subjects
-        ORDER BY code ASC
-        "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, SubjectItem>(academic_sql!("list_subjects.sql"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_subject(
     pool: &Pool<Postgres>,
     req: &CreateSubjectRequest,
 ) -> Result<SubjectItem, String> {
-    sqlx::query_as::<_, SubjectItem>(
-        r#"
-        INSERT INTO academic_schema.subjects (code, name, subject_group, minimum_passing_grade)
-        VALUES ($1, $2, $3, COALESCE($4, 75.00))
-        RETURNING
-            id, code, name, subject_group,
-            minimum_passing_grade::double precision AS minimum_passing_grade
-        "#,
-    )
-    .bind(req.code.trim())
-    .bind(req.name.trim())
-    .bind(req.subject_group.as_deref())
-    .bind(req.minimum_passing_grade)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, SubjectItem>(academic_sql!("create_subject.sql"))
+        .bind(req.code.trim())
+        .bind(req.name.trim())
+        .bind(req.subject_group.as_deref())
+        .bind(req.minimum_passing_grade)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_class_rooms(
     pool: &Pool<Postgres>,
     academic_year_id: Option<i64>,
 ) -> Result<Vec<ClassRoomItem>, String> {
-    sqlx::query_as::<_, ClassRoomItem>(
-        r#"
-        SELECT
-            id, academic_year_id, grade_level_id, homeroom_teacher_id,
-            name, specialization, capacity
-        FROM academic_schema.class_rooms
-        WHERE ($1::bigint IS NULL OR academic_year_id = $1)
-        ORDER BY name ASC
-        "#,
-    )
-    .bind(academic_year_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, ClassRoomItem>(academic_sql!("list_class_rooms.sql"))
+        .bind(academic_year_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_class_room(
     pool: &Pool<Postgres>,
     req: &CreateClassRoomRequest,
 ) -> Result<ClassRoomItem, String> {
-    sqlx::query_as::<_, ClassRoomItem>(
-        r#"
-        INSERT INTO academic_schema.class_rooms (
-            academic_year_id, grade_level_id, homeroom_teacher_id,
-            name, specialization, capacity, placement_criteria
-        )
-        VALUES ($1, $2, $3, $4, $5, COALESCE($6, 32), COALESCE($7, '{}'::jsonb))
-        RETURNING
-            id, academic_year_id, grade_level_id, homeroom_teacher_id,
-            name, specialization, capacity
-        "#,
-    )
-    .bind(req.academic_year_id)
-    .bind(req.grade_level_id)
-    .bind(req.homeroom_teacher_id)
-    .bind(req.name.trim())
-    .bind(req.specialization.as_deref())
-    .bind(req.capacity)
-    .bind(&req.placement_criteria)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, ClassRoomItem>(academic_sql!("create_class_room.sql"))
+        .bind(req.academic_year_id)
+        .bind(req.grade_level_id)
+        .bind(req.homeroom_teacher_id)
+        .bind(req.name.trim())
+        .bind(req.specialization.as_deref())
+        .bind(req.capacity)
+        .bind(&req.placement_criteria)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn get_classroom_availability(
@@ -983,109 +749,61 @@ pub async fn get_classroom_availability(
     academic_year_id: i64,
     grade_level_id: Option<i16>,
 ) -> Result<Vec<ClassRoomAvailabilityItem>, String> {
-    sqlx::query_as::<_, ClassRoomAvailabilityItem>(
-        r#"
-        SELECT
-            c.id,
-            c.name,
-            c.grade_level_id,
-            c.capacity,
-            COUNT(e.id) AS enrolled_count,
-            GREATEST(c.capacity::bigint - COUNT(e.id), 0) AS available_seats
-        FROM academic_schema.class_rooms c
-        LEFT JOIN academic_schema.student_class_enrollments e
-            ON e.class_room_id = c.id AND e.academic_year_id = c.academic_year_id
-        WHERE c.academic_year_id = $1
-          AND ($2::smallint IS NULL OR c.grade_level_id = $2)
-        GROUP BY c.id
-        ORDER BY c.name ASC
-        "#,
-    )
-    .bind(academic_year_id)
-    .bind(grade_level_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, ClassRoomAvailabilityItem>(academic_sql!("get_classroom_availability.sql"))
+        .bind(academic_year_id)
+        .bind(grade_level_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_teachers(pool: &Pool<Postgres>) -> Result<Vec<TeacherItem>, String> {
-    sqlx::query_as::<_, TeacherItem>(
-        r#"
-        SELECT
-            id, user_id, nip, nuptk, full_name, gender::text AS gender,
-            email, phone, is_active
-        FROM academic_schema.teachers
-        ORDER BY full_name ASC
-        "#,
-    )
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeacherItem>(academic_sql!("list_teachers.sql"))
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_teacher(
     pool: &Pool<Postgres>,
     req: &CreateTeacherRequest,
 ) -> Result<TeacherItem, String> {
-    sqlx::query_as::<_, TeacherItem>(
-        r#"
-        INSERT INTO academic_schema.teachers (user_id, nip, nuptk, full_name, gender, email, phone)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
-        RETURNING
-            id, user_id, nip, nuptk, full_name, gender::text AS gender,
-            email, phone, is_active
-        "#,
-    )
-    .bind(req.user_id)
-    .bind(req.nip.as_deref())
-    .bind(req.nuptk.as_deref())
-    .bind(req.full_name.trim())
-    .bind(req.gender.as_deref())
-    .bind(req.email.as_deref())
-    .bind(req.phone.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeacherItem>(academic_sql!("create_teacher.sql"))
+        .bind(req.user_id)
+        .bind(req.nip.as_deref())
+        .bind(req.nuptk.as_deref())
+        .bind(req.full_name.trim())
+        .bind(req.gender.as_deref())
+        .bind(req.email.as_deref())
+        .bind(req.phone.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn list_teaching_assignments(
     pool: &Pool<Postgres>,
     academic_year_id: Option<i64>,
 ) -> Result<Vec<TeachingAssignmentItem>, String> {
-    sqlx::query_as::<_, TeachingAssignmentItem>(
-        r#"
-        SELECT id, academic_year_id, class_room_id, subject_id, teacher_id
-        FROM academic_schema.teaching_assignments
-        WHERE ($1::bigint IS NULL OR academic_year_id = $1)
-        ORDER BY id DESC
-        "#,
-    )
-    .bind(academic_year_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeachingAssignmentItem>(academic_sql!("list_teaching_assignments.sql"))
+        .bind(academic_year_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_teaching_assignment(
     pool: &Pool<Postgres>,
     req: &CreateTeachingAssignmentRequest,
 ) -> Result<TeachingAssignmentItem, String> {
-    sqlx::query_as::<_, TeachingAssignmentItem>(
-        r#"
-        INSERT INTO academic_schema.teaching_assignments (
-            academic_year_id, class_room_id, subject_id, teacher_id
-        )
-        VALUES ($1, $2, $3, $4)
-        RETURNING id, academic_year_id, class_room_id, subject_id, teacher_id
-        "#,
-    )
-    .bind(req.academic_year_id)
-    .bind(req.class_room_id)
-    .bind(req.subject_id)
-    .bind(req.teacher_id)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeachingAssignmentItem>(academic_sql!("create_teaching_assignment.sql"))
+        .bind(req.academic_year_id)
+        .bind(req.class_room_id)
+        .bind(req.subject_id)
+        .bind(req.teacher_id)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn auto_assign_classes(
@@ -1107,22 +825,12 @@ pub async fn auto_assign_classes(
         );
     }
 
-    let students = sqlx::query_as::<_, UnassignedStudent>(
-        r#"
-        SELECT s.id, s.is_twin, s.sibling_group_id
-        FROM academic_schema.students s
-        WHERE s.current_status = 'ACTIVE'
-          AND NOT EXISTS (
-              SELECT 1 FROM academic_schema.student_class_enrollments e
-              WHERE e.student_id = s.id AND e.academic_year_id = $1
-          )
-        ORDER BY s.gender, s.religion, s.id
-        "#,
-    )
-    .bind(req.academic_year_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let students =
+        sqlx::query_as::<_, UnassignedStudent>(academic_sql!("list_unassigned_students.sql"))
+            .bind(req.academic_year_id)
+            .fetch_all(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
     let mut seats: Vec<(i64, i64)> = rooms
         .into_iter()
@@ -1158,21 +866,13 @@ pub async fn auto_assign_classes(
         };
 
         let room_id = seats[ci].0;
-        sqlx::query(
-            r#"
-            INSERT INTO academic_schema.student_class_enrollments (
-                student_id, class_room_id, academic_year_id, placement_method
-            )
-            VALUES ($1, $2, $3, 'AUTO_CRITERIA')
-            ON CONFLICT (student_id, academic_year_id) DO NOTHING
-            "#,
-        )
-        .bind(student.id)
-        .bind(room_id)
-        .bind(req.academic_year_id)
-        .execute(pool)
-        .await
-        .map_err(|e| e.to_string())?;
+        sqlx::query(academic_sql!("insert_auto_class_enrollment.sql"))
+            .bind(student.id)
+            .bind(room_id)
+            .bind(req.academic_year_id)
+            .execute(pool)
+            .await
+            .map_err(|e| e.to_string())?;
 
         seats[ci].1 -= 1;
         assigned_count += 1;
@@ -1196,59 +896,26 @@ pub async fn rollover_academic_year(
 ) -> Result<AcademicYearRolloverResponse, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
 
-    let graduated = sqlx::query(
-        r#"
-        UPDATE academic_schema.students s
-        SET
-            current_status = 'GRADUATED',
-            graduation_year_id = $1,
-            graduated_at = CURRENT_DATE,
-            certificate_number = COALESCE(s.certificate_number, 'SKL-' || s.id::text || '-' || $1::text)
-        FROM academic_schema.student_class_enrollments e
-        JOIN academic_schema.student_term_reports r ON r.student_enrollment_id = e.id
-        WHERE e.student_id = s.id
-          AND e.academic_year_id = $1
-          AND r.academic_term_id = $2
-          AND r.final_decision = 'GRADUATED'
-        "#,
-    )
-    .bind(source_academic_year_id)
-    .bind(req.academic_term_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    let graduated = sqlx::query(academic_sql!("graduate_students_rollover.sql"))
+        .bind(source_academic_year_id)
+        .bind(req.academic_term_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let promoted: (i64,) = sqlx::query_as(
-        r#"
-        SELECT COUNT(*)
-        FROM academic_schema.student_term_reports r
-        JOIN academic_schema.student_class_enrollments e ON e.id = r.student_enrollment_id
-        WHERE e.academic_year_id = $1
-          AND r.academic_term_id = $2
-          AND r.final_decision = 'PROMOTED'
-        "#,
-    )
-    .bind(source_academic_year_id)
-    .bind(req.academic_term_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    let promoted: (i64,) = sqlx::query_as(academic_sql!("count_promoted_rollover.sql"))
+        .bind(source_academic_year_id)
+        .bind(req.academic_term_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    let retained: (i64,) = sqlx::query_as(
-        r#"
-        SELECT COUNT(*)
-        FROM academic_schema.student_term_reports r
-        JOIN academic_schema.student_class_enrollments e ON e.id = r.student_enrollment_id
-        WHERE e.academic_year_id = $1
-          AND r.academic_term_id = $2
-          AND r.final_decision = 'RETAINED'
-        "#,
-    )
-    .bind(source_academic_year_id)
-    .bind(req.academic_term_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    let retained: (i64,) = sqlx::query_as(academic_sql!("count_retained_rollover.sql"))
+        .bind(source_academic_year_id)
+        .bind(req.academic_term_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
     let _ = req.target_academic_year_id;
     tx.commit().await.map_err(|e| e.to_string())?;
@@ -1265,118 +932,53 @@ pub async fn list_grade_components(
     academic_term_id: Option<i64>,
     teaching_assignment_id: Option<i64>,
 ) -> Result<Vec<GradeComponentItem>, String> {
-    sqlx::query_as::<_, GradeComponentItem>(
-        r#"
-        SELECT
-            id, academic_term_id, teaching_assignment_id, name,
-            weight_percentage::double precision AS weight_percentage,
-            max_score::double precision AS max_score
-        FROM academic_schema.grade_components
-        WHERE ($1::bigint IS NULL OR academic_term_id = $1)
-          AND ($2::bigint IS NULL OR teaching_assignment_id = $2)
-        ORDER BY id ASC
-        "#,
-    )
-    .bind(academic_term_id)
-    .bind(teaching_assignment_id)
-    .fetch_all(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, GradeComponentItem>(academic_sql!("list_grade_components.sql"))
+        .bind(academic_term_id)
+        .bind(teaching_assignment_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_grade_component(
     pool: &Pool<Postgres>,
     req: &CreateGradeComponentRequest,
 ) -> Result<GradeComponentItem, String> {
-    sqlx::query_as::<_, GradeComponentItem>(
-        r#"
-        INSERT INTO academic_schema.grade_components (
-            academic_term_id, teaching_assignment_id, name, weight_percentage, max_score
-        )
-        VALUES ($1, $2, $3, $4, COALESCE($5, 100.00))
-        RETURNING
-            id, academic_term_id, teaching_assignment_id, name,
-            weight_percentage::double precision AS weight_percentage,
-            max_score::double precision AS max_score
-        "#,
-    )
-    .bind(req.academic_term_id)
-    .bind(req.teaching_assignment_id)
-    .bind(req.name.trim())
-    .bind(req.weight_percentage)
-    .bind(req.max_score)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, GradeComponentItem>(academic_sql!("create_grade_component.sql"))
+        .bind(req.academic_term_id)
+        .bind(req.teaching_assignment_id)
+        .bind(req.name.trim())
+        .bind(req.weight_percentage)
+        .bind(req.max_score)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn upsert_student_grade(
     pool: &Pool<Postgres>,
     req: &UpsertStudentGradeRequest,
 ) -> Result<StudentGradeItem, String> {
-    sqlx::query_as::<_, StudentGradeItem>(
-        r#"
-        INSERT INTO academic_schema.student_grades (
-            grade_component_id, student_enrollment_id, score, teacher_notes
-        )
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (grade_component_id, student_enrollment_id)
-        DO UPDATE SET score = EXCLUDED.score, teacher_notes = EXCLUDED.teacher_notes, updated_at = NOW()
-        RETURNING
-            id, grade_component_id, student_enrollment_id,
-            score::double precision AS score, teacher_notes
-        "#,
-    )
-    .bind(req.grade_component_id)
-    .bind(req.student_enrollment_id)
-    .bind(req.score)
-    .bind(req.teacher_notes.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, StudentGradeItem>(academic_sql!("upsert_student_grade.sql"))
+        .bind(req.grade_component_id)
+        .bind(req.student_enrollment_id)
+        .bind(req.score)
+        .bind(req.teacher_notes.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn calculate_subject_summaries(
     pool: &Pool<Postgres>,
     req: &CalculateSubjectSummariesRequest,
 ) -> Result<CalculateCountResponse, String> {
-    let res = sqlx::query(
-        r#"
-        INSERT INTO academic_schema.subject_term_summaries (
-            academic_term_id, teaching_assignment_id, student_enrollment_id,
-            final_score, predicate, is_passed
-        )
-        SELECT
-            $1,
-            $2,
-            sg.student_enrollment_id,
-            ROUND(SUM(sg.score * gc.weight_percentage / 100.0), 2) AS final_score,
-            CASE
-                WHEN SUM(sg.score * gc.weight_percentage / 100.0) >= 90 THEN 'A'
-                WHEN SUM(sg.score * gc.weight_percentage / 100.0) >= 80 THEN 'B'
-                WHEN SUM(sg.score * gc.weight_percentage / 100.0) >= 70 THEN 'C'
-                ELSE 'D'
-            END AS predicate,
-            SUM(sg.score * gc.weight_percentage / 100.0) >= s.minimum_passing_grade AS is_passed
-        FROM academic_schema.student_grades sg
-        JOIN academic_schema.grade_components gc ON gc.id = sg.grade_component_id
-        JOIN academic_schema.teaching_assignments ta ON ta.id = gc.teaching_assignment_id
-        JOIN academic_schema.subjects s ON s.id = ta.subject_id
-        WHERE gc.academic_term_id = $1 AND gc.teaching_assignment_id = $2
-        GROUP BY sg.student_enrollment_id, s.minimum_passing_grade
-        ON CONFLICT (academic_term_id, teaching_assignment_id, student_enrollment_id)
-        DO UPDATE SET
-            final_score = EXCLUDED.final_score,
-            predicate = EXCLUDED.predicate,
-            is_passed = EXCLUDED.is_passed,
-            updated_at = NOW()
-        "#,
-    )
-    .bind(req.academic_term_id)
-    .bind(req.teaching_assignment_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let res = sqlx::query(academic_sql!("calculate_subject_summaries.sql"))
+        .bind(req.academic_term_id)
+        .bind(req.teaching_assignment_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(CalculateCountResponse {
         processed_count: res.rows_affected() as i64,
@@ -1388,25 +990,15 @@ pub async fn update_report_attendance(
     id: i64,
     req: &UpdateReportAttendanceRequest,
 ) -> Result<(), String> {
-    let res = sqlx::query(
-        r#"
-        UPDATE academic_schema.student_term_reports
-        SET
-            attendance_sick = $2,
-            attendance_permit = $3,
-            attendance_absent = $4,
-            homeroom_notes = COALESCE($5, homeroom_notes)
-        WHERE id = $1
-        "#,
-    )
-    .bind(id)
-    .bind(req.attendance_sick)
-    .bind(req.attendance_permit)
-    .bind(req.attendance_absent)
-    .bind(req.homeroom_notes.as_deref())
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let res = sqlx::query(academic_sql!("update_report_attendance.sql"))
+        .bind(id)
+        .bind(req.attendance_sick)
+        .bind(req.attendance_permit)
+        .bind(req.attendance_absent)
+        .bind(req.homeroom_notes.as_deref())
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     if res.rows_affected() == 0 {
         return Err("Term report not found".to_string());
@@ -1418,42 +1010,12 @@ pub async fn calculate_term_reports(
     pool: &Pool<Postgres>,
     req: &CalculateTermReportsRequest,
 ) -> Result<CalculateCountResponse, String> {
-    let res = sqlx::query(
-        r#"
-        WITH averages AS (
-            SELECT
-                e.id AS student_enrollment_id,
-                ROUND(AVG(sts.final_score), 2) AS avg_score
-            FROM academic_schema.student_class_enrollments e
-            JOIN academic_schema.subject_term_summaries sts
-                ON sts.student_enrollment_id = e.id AND sts.academic_term_id = $1
-            WHERE e.class_room_id = $2
-            GROUP BY e.id
-        ),
-        ranked AS (
-            SELECT
-                student_enrollment_id,
-                avg_score,
-                RANK() OVER (ORDER BY avg_score DESC)::smallint AS class_rank
-            FROM averages
-        )
-        INSERT INTO academic_schema.student_term_reports (
-            academic_term_id, student_enrollment_id, average_score, class_rank
-        )
-        SELECT $1, student_enrollment_id, avg_score, class_rank
-        FROM ranked
-        ON CONFLICT (academic_term_id, student_enrollment_id)
-        DO UPDATE SET
-            average_score = EXCLUDED.average_score,
-            class_rank = EXCLUDED.class_rank,
-            updated_at = NOW()
-        "#,
-    )
-    .bind(req.academic_term_id)
-    .bind(req.class_room_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let res = sqlx::query(academic_sql!("calculate_term_reports.sql"))
+        .bind(req.academic_term_id)
+        .bind(req.class_room_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     Ok(CalculateCountResponse {
         processed_count: res.rows_affected() as i64,

@@ -9,6 +9,16 @@ use crate::models::academic::{
     AdmissionRow, AdmissionStatusRow, IdRow, StudentDetailRow, StudentInsertRow, TermReportRow,
 };
 
+macro_rules! academic_sql {
+    ($name:literal) => {
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/src/queries/academic/",
+            $name
+        ))
+    };
+}
+
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RegisterAdmission {
     pub academic_year_id: i64,
@@ -267,13 +277,12 @@ pub async fn create_admission(
     if applicant_user_id.is_none()
         && let Some(period_id) = req.admission_period_id
     {
-        let is_active: Option<bool> = sqlx::query_scalar(
-            "SELECT is_active FROM academic_schema.admission_periods WHERE id = $1",
-        )
-        .bind(period_id)
-        .fetch_optional(pool)
-        .await
-        .map_err(|e| AppError::database(e.to_string()))?;
+        let is_active: Option<bool> =
+            sqlx::query_scalar(academic_sql!("check_admission_period_active.sql"))
+                .bind(period_id)
+                .fetch_optional(pool)
+                .await
+                .map_err(|e| AppError::database(e.to_string()))?;
 
         match is_active {
             None => return Err(AppError::not_found("Admission period not found")),
@@ -290,45 +299,29 @@ pub async fn create_admission(
         "PPDB-{}",
         Uuid::new_v4().simple().to_string()[..8].to_uppercase()
     );
-    let row = sqlx::query_as::<_, AdmissionRow>(
-        r#"
-        INSERT INTO academic_schema.admissions (
-            applicant_user_id, registration_number, academic_year_id, admission_period_id,
-            target_grade_level_id, target_class_room_id, full_name, gender, religion,
-            birth_place, birth_date, previous_school, nisn, national_id,
-            admission_track, is_twin, sibling_group_id, criteria_scores, notes
-        )
-        VALUES (
-            $1, $2, $3, $4,
-            $5, $6, $7, $8, $9,
-            $10, $11::date, $12, $13, $14,
-            $15, COALESCE($16, FALSE), $17, COALESCE($18, '{}'::jsonb), $19
-        )
-        RETURNING id, registration_number, status
-        "#,
-    )
-    .bind(applicant_user_id)
-    .bind(&reg_no)
-    .bind(req.academic_year_id)
-    .bind(req.admission_period_id)
-    .bind(req.target_grade_level_id)
-    .bind(req.target_class_room_id)
-    .bind(req.full_name.trim())
-    .bind(&gender)
-    .bind(req.religion.as_deref())
-    .bind(req.birth_place.as_deref())
-    .bind(req.birth_date.trim())
-    .bind(req.previous_school.as_deref())
-    .bind(req.nisn.as_deref())
-    .bind(req.national_id.as_deref())
-    .bind(&track)
-    .bind(req.is_twin)
-    .bind(req.sibling_group_id.as_deref())
-    .bind(&req.criteria_scores)
-    .bind(req.notes.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| AppError::bad_request(e.to_string()))?;
+    let row = sqlx::query_as::<_, AdmissionRow>(academic_sql!("create_admission.sql"))
+        .bind(applicant_user_id)
+        .bind(&reg_no)
+        .bind(req.academic_year_id)
+        .bind(req.admission_period_id)
+        .bind(req.target_grade_level_id)
+        .bind(req.target_class_room_id)
+        .bind(req.full_name.trim())
+        .bind(&gender)
+        .bind(req.religion.as_deref())
+        .bind(req.birth_place.as_deref())
+        .bind(req.birth_date.trim())
+        .bind(req.previous_school.as_deref())
+        .bind(req.nisn.as_deref())
+        .bind(req.national_id.as_deref())
+        .bind(&track)
+        .bind(req.is_twin)
+        .bind(req.sibling_group_id.as_deref())
+        .bind(&req.criteria_scores)
+        .bind(req.notes.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?;
 
     Ok(AdmissionResponse {
         id: row.id,
@@ -346,14 +339,13 @@ pub async fn enroll_student(
         .await
         .map_err(|e| AppError::database(e.to_string()))?;
 
-    let admission = sqlx::query_as::<_, AdmissionStatusRow>(
-        "SELECT id, status FROM academic_schema.admissions WHERE id = $1",
-    )
-    .bind(req.admission_id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Admission not found"))?;
+    let admission =
+        sqlx::query_as::<_, AdmissionStatusRow>(academic_sql!("find_admission_status_by_id.sql"))
+            .bind(req.admission_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| AppError::database(e.to_string()))?
+            .ok_or_else(|| AppError::not_found("Admission not found"))?;
 
     if admission.status != "ACCEPTED" {
         return Err(AppError::bad_request(
@@ -366,32 +358,18 @@ pub async fn enroll_student(
         Uuid::new_v4().simple().to_string()[..8].to_uppercase()
     );
 
-    let student = sqlx::query_as::<_, StudentInsertRow>(
-        r#"
-        INSERT INTO academic_schema.students (
-            user_id, admission_id, nis, nisn, full_name, gender, birth_place,
-            birth_date, religion, address, guardian_name, guardian_phone,
-            is_twin, sibling_group_id, entry_year_id
-        )
-        SELECT
-            a.applicant_user_id, a.id, $2, COALESCE($3, a.nisn), a.full_name, a.gender, a.birth_place,
-            a.birth_date, a.religion, $4, $5, $6,
-            a.is_twin, a.sibling_group_id, $7
-        FROM academic_schema.admissions a
-        WHERE a.id = $1
-        RETURNING id, nis
-        "#,
-    )
-    .bind(req.admission_id)
-    .bind(&nis)
-    .bind(req.nisn.as_deref())
-    .bind(req.address.as_deref())
-    .bind(req.guardian_name.as_deref())
-    .bind(req.guardian_phone.as_deref())
-    .bind(req.academic_year_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| AppError::bad_request(e.to_string()))?;
+    let student =
+        sqlx::query_as::<_, StudentInsertRow>(academic_sql!("insert_student_from_admission.sql"))
+            .bind(req.admission_id)
+            .bind(&nis)
+            .bind(req.nisn.as_deref())
+            .bind(req.address.as_deref())
+            .bind(req.guardian_name.as_deref())
+            .bind(req.guardian_phone.as_deref())
+            .bind(req.academic_year_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| AppError::bad_request(e.to_string()))?;
 
     let placement_method = req
         .placement_method
@@ -399,34 +377,20 @@ pub async fn enroll_student(
         .unwrap_or("MANUAL")
         .to_uppercase();
 
-    let enrollment = sqlx::query_as::<_, IdRow>(
-        r#"
-        INSERT INTO academic_schema.student_class_enrollments (
-            student_id, class_room_id, academic_year_id, placement_method
-        )
-        VALUES ($1, $2, $3, $4)
-        RETURNING id
-        "#,
-    )
-    .bind(student.id)
-    .bind(req.class_room_id)
-    .bind(req.academic_year_id)
-    .bind(&placement_method)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| AppError::bad_request(e.to_string()))?;
+    let enrollment = sqlx::query_as::<_, IdRow>(academic_sql!("insert_student_enrollment.sql"))
+        .bind(student.id)
+        .bind(req.class_room_id)
+        .bind(req.academic_year_id)
+        .bind(&placement_method)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| AppError::bad_request(e.to_string()))?;
 
-    sqlx::query(
-        r#"
-        UPDATE academic_schema.admissions
-        SET status = 'ENROLLED', enrolled_at = NOW()
-        WHERE id = $1
-        "#,
-    )
-    .bind(req.admission_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?;
+    sqlx::query(academic_sql!("mark_admission_enrolled.sql"))
+        .bind(req.admission_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
 
     tx.commit()
         .await
@@ -443,28 +407,12 @@ pub async fn get_student(
     pool: &Pool<Postgres>,
     student_id: i64,
 ) -> Result<StudentDetailResponse, AppError> {
-    let row = sqlx::query_as::<_, StudentDetailRow>(
-        r#"
-        SELECT
-            s.id, s.nis, s.nisn, s.full_name, s.gender::text AS gender, s.birth_place,
-            s.birth_date::text AS birth_date, s.religion, s.address,
-            s.guardian_name, s.guardian_phone, s.current_status,
-            s.graduated_at::text AS graduated_at, s.certificate_number,
-            a.registration_number,
-            ey.name AS entry_year_name,
-            gy.name AS graduation_year_name
-        FROM academic_schema.students s
-        LEFT JOIN academic_schema.admissions a ON a.id = s.admission_id
-        LEFT JOIN academic_schema.academic_years ey ON ey.id = s.entry_year_id
-        LEFT JOIN academic_schema.academic_years gy ON gy.id = s.graduation_year_id
-        WHERE s.id = $1
-        "#,
-    )
-    .bind(student_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Student not found"))?;
+    let row = sqlx::query_as::<_, StudentDetailRow>(academic_sql!("get_student_detail.sql"))
+        .bind(student_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::not_found("Student not found"))?;
 
     Ok(StudentDetailResponse {
         id: row.id,
@@ -493,19 +441,13 @@ pub async fn publish_term_report(
     published: bool,
     decided_by_teacher_id: i64,
 ) -> Result<(), String> {
-    let res = sqlx::query(
-        r#"
-        UPDATE academic_schema.student_term_reports
-        SET is_published = $2, decided_by_teacher_id = $3, decided_at = NOW()
-        WHERE id = $1
-        "#,
-    )
-    .bind(report_id)
-    .bind(published)
-    .bind(decided_by_teacher_id)
-    .execute(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let res = sqlx::query(academic_sql!("publish_term_report.sql"))
+        .bind(report_id)
+        .bind(published)
+        .bind(decided_by_teacher_id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
 
     if res.rows_affected() == 0 {
         return Err("Term report not found".to_string());
@@ -518,33 +460,13 @@ pub async fn get_term_report(
     student_id: i64,
     academic_term_id: i64,
 ) -> Result<TermReportResponse, AppError> {
-    let row = sqlx::query_as::<_, TermReportRow>(
-        r#"
-        SELECT
-            r.id,
-            r.average_score::double precision AS average_score,
-            r.class_rank,
-            r.attendance_sick,
-            r.attendance_permit,
-            r.attendance_absent,
-            r.homeroom_notes,
-            r.final_decision,
-            r.is_published,
-            t.name AS term_name,
-            y.name AS academic_year_name
-        FROM academic_schema.student_term_reports r
-        JOIN academic_schema.student_class_enrollments e ON e.id = r.student_enrollment_id
-        JOIN academic_schema.academic_terms t ON t.id = r.academic_term_id
-        JOIN academic_schema.academic_years y ON y.id = t.academic_year_id
-        WHERE e.student_id = $1 AND r.academic_term_id = $2
-        "#,
-    )
-    .bind(student_id)
-    .bind(academic_term_id)
-    .fetch_optional(pool)
-    .await
-    .map_err(|e| AppError::database(e.to_string()))?
-    .ok_or_else(|| AppError::not_found("Term report not found"))?;
+    let row = sqlx::query_as::<_, TermReportRow>(academic_sql!("get_term_report.sql"))
+        .bind(student_id)
+        .bind(academic_term_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?
+        .ok_or_else(|| AppError::not_found("Term report not found"))?;
 
     Ok(TermReportResponse {
         id: row.id,
@@ -565,57 +487,33 @@ pub async fn create_admission_period(
     pool: &Pool<Postgres>,
     req: &CreateAdmissionPeriodRequest,
 ) -> Result<AdmissionPeriodResponse, String> {
-    sqlx::query_as::<_, AdmissionPeriodResponse>(
-        r#"
-        INSERT INTO academic_schema.admission_periods (
-            academic_year_id, name, grade_level_id, admission_type,
-            registration_start_at, registration_end_at, verification_end_at,
-            announcement_at, enrollment_deadline_at
-        )
-        VALUES (
-            $1, $2, $3, COALESCE($4, 'PPDB'),
-            $5::timestamptz, $6::timestamptz, $7::timestamptz,
-            $8::timestamptz, $9::timestamptz
-        )
-        RETURNING id, academic_year_id, name, admission_type, is_active
-        "#,
-    )
-    .bind(req.academic_year_id)
-    .bind(req.name.trim())
-    .bind(req.grade_level_id)
-    .bind(req.admission_type.as_deref())
-    .bind(req.registration_start_at.trim())
-    .bind(req.registration_end_at.trim())
-    .bind(req.verification_end_at.as_deref())
-    .bind(req.announcement_at.as_deref())
-    .bind(req.enrollment_deadline_at.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AdmissionPeriodResponse>(academic_sql!("create_admission_period.sql"))
+        .bind(req.academic_year_id)
+        .bind(req.name.trim())
+        .bind(req.grade_level_id)
+        .bind(req.admission_type.as_deref())
+        .bind(req.registration_start_at.trim())
+        .bind(req.registration_end_at.trim())
+        .bind(req.verification_end_at.as_deref())
+        .bind(req.announcement_at.as_deref())
+        .bind(req.enrollment_deadline_at.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn upsert_admission_quota(
     pool: &Pool<Postgres>,
     req: &UpsertAdmissionQuotaRequest,
 ) -> Result<AdmissionQuotaResponse, String> {
-    sqlx::query_as::<_, AdmissionQuotaResponse>(
-        r#"
-        INSERT INTO academic_schema.admission_quotas (
-            admission_period_id, track, grade_level_id, quota_total
-        )
-        VALUES ($1, $2, $3, $4)
-        ON CONFLICT (admission_period_id, track, grade_level_id)
-        DO UPDATE SET quota_total = EXCLUDED.quota_total, updated_at = NOW()
-        RETURNING id, admission_period_id, track, grade_level_id, quota_total, quota_used
-        "#,
-    )
-    .bind(req.admission_period_id)
-    .bind(req.track.trim().to_uppercase())
-    .bind(req.grade_level_id)
-    .bind(req.quota_total)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AdmissionQuotaResponse>(academic_sql!("upsert_admission_quota.sql"))
+        .bind(req.admission_period_id)
+        .bind(req.track.trim().to_uppercase())
+        .bind(req.grade_level_id)
+        .bind(req.quota_total)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn decide_admission(
@@ -624,50 +522,33 @@ pub async fn decide_admission(
     req: &AdmissionDecisionRequest,
 ) -> Result<AdmissionResponse, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let current = sqlx::query_as::<_, AdmissionStatusRow>(
-        "SELECT id, status FROM academic_schema.admissions WHERE id = $1",
-    )
-    .bind(id)
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?
-    .ok_or_else(|| "Admission not found".to_string())?;
+    let current =
+        sqlx::query_as::<_, AdmissionStatusRow>(academic_sql!("find_admission_status_by_id.sql"))
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?
+            .ok_or_else(|| "Admission not found".to_string())?;
 
     let new_status = req.status.trim().to_uppercase();
-    let updated = sqlx::query_as::<_, AdmissionRow>(
-        r#"
-        UPDATE academic_schema.admissions
-        SET status = $2, decision_reason = COALESCE($3, decision_reason),
-            verified_by = COALESCE($4, verified_by),
-            verified_at = CASE WHEN $2 = 'VERIFIED' THEN NOW() ELSE verified_at END
-        WHERE id = $1
-        RETURNING id, registration_number, status
-        "#,
-    )
-    .bind(id)
-    .bind(&new_status)
-    .bind(req.reason.as_deref())
-    .bind(req.actor_user_id)
-    .fetch_one(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    let updated = sqlx::query_as::<_, AdmissionRow>(academic_sql!("update_admission_decision.sql"))
+        .bind(id)
+        .bind(&new_status)
+        .bind(req.reason.as_deref())
+        .bind(req.actor_user_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO academic_schema.admission_status_history (
-            admission_id, from_status, to_status, reason, actor_user_id
-        )
-        VALUES ($1, $2, $3, $4, $5)
-        "#,
-    )
-    .bind(id)
-    .bind(&current.status)
-    .bind(&new_status)
-    .bind(req.reason.as_deref())
-    .bind(req.actor_user_id)
-    .execute(&mut *tx)
-    .await
-    .map_err(|e| e.to_string())?;
+    sqlx::query(academic_sql!("insert_admission_status_history.sql"))
+        .bind(id)
+        .bind(&current.status)
+        .bind(&new_status)
+        .bind(req.reason.as_deref())
+        .bind(req.actor_user_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
 
     tx.commit().await.map_err(|e| e.to_string())?;
 
@@ -682,22 +563,14 @@ pub async fn add_admission_document(
     pool: &Pool<Postgres>,
     req: &AdmissionDocumentRequest,
 ) -> Result<AdmissionDocumentResponse, String> {
-    sqlx::query_as::<_, AdmissionDocumentResponse>(
-        r#"
-        INSERT INTO academic_schema.admission_documents (
-            admission_id, document_type, file_url, notes
-        )
-        VALUES ($1, $2, $3, $4)
-        RETURNING id, admission_id, document_type, file_url, verification_status
-        "#,
-    )
-    .bind(req.admission_id)
-    .bind(req.document_type.trim())
-    .bind(req.file_url.trim())
-    .bind(req.notes.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, AdmissionDocumentResponse>(academic_sql!("insert_admission_document.sql"))
+        .bind(req.admission_id)
+        .bind(req.document_type.trim())
+        .bind(req.file_url.trim())
+        .bind(req.notes.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// Public-safe document attachment that checks admission existence and open status.
@@ -712,7 +585,7 @@ pub async fn add_public_admission_document(
     }
 
     let status: Option<String> =
-        sqlx::query_scalar("SELECT status FROM academic_schema.admissions WHERE id = $1")
+        sqlx::query_scalar(academic_sql!("find_admission_status_scalar.sql"))
             .bind(req.admission_id)
             .fetch_optional(pool)
             .await
@@ -737,54 +610,36 @@ pub async fn create_transfer(
     pool: &Pool<Postgres>,
     req: &CreateTransferRequest,
 ) -> Result<TransferResponse, String> {
-    sqlx::query_as::<_, TransferResponse>(
-        r#"
-        INSERT INTO academic_schema.student_transfers (
-            admission_id, student_id, origin_school_name, origin_nisn, transfer_date,
-            target_academic_year_id, target_academic_term_id, target_grade_level_id,
-            target_class_room_id, notes
-        )
-        VALUES ($1, $2, $3, $4, $5::date, $6, $7, $8, $9, $10)
-        RETURNING id, origin_school_name, target_academic_year_id, status
-        "#,
-    )
-    .bind(req.admission_id)
-    .bind(req.student_id)
-    .bind(req.origin_school_name.trim())
-    .bind(req.origin_nisn.as_deref())
-    .bind(req.transfer_date.as_deref())
-    .bind(req.target_academic_year_id)
-    .bind(req.target_academic_term_id)
-    .bind(req.target_grade_level_id)
-    .bind(req.target_class_room_id)
-    .bind(req.notes.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TransferResponse>(academic_sql!("create_transfer.sql"))
+        .bind(req.admission_id)
+        .bind(req.student_id)
+        .bind(req.origin_school_name.trim())
+        .bind(req.origin_nisn.as_deref())
+        .bind(req.transfer_date.as_deref())
+        .bind(req.target_academic_year_id)
+        .bind(req.target_academic_term_id)
+        .bind(req.target_grade_level_id)
+        .bind(req.target_class_room_id)
+        .bind(req.notes.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn add_transfer_grade_conversion(
     pool: &Pool<Postgres>,
     req: &TransferGradeConversionRequest,
 ) -> Result<i64, String> {
-    let row = sqlx::query_as::<_, IdRow>(
-        r#"
-        INSERT INTO academic_schema.transfer_grade_conversions (
-            transfer_id, subject_id, source_score, converted_score, source_term_name, notes
-        )
-        VALUES ($1, $2, $3, $4, $5, $6)
-        RETURNING id
-        "#,
-    )
-    .bind(req.transfer_id)
-    .bind(req.subject_id)
-    .bind(req.source_score)
-    .bind(req.converted_score)
-    .bind(req.source_term_name.as_deref())
-    .bind(req.notes.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())?;
+    let row = sqlx::query_as::<_, IdRow>(academic_sql!("insert_transfer_grade_conversion.sql"))
+        .bind(req.transfer_id)
+        .bind(req.subject_id)
+        .bind(req.source_score)
+        .bind(req.converted_score)
+        .bind(req.source_term_name.as_deref())
+        .bind(req.notes.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
     Ok(row.id)
 }
 
@@ -792,63 +647,39 @@ pub async fn create_teacher_vacancy(
     pool: &Pool<Postgres>,
     req: &CreateTeacherVacancyRequest,
 ) -> Result<TeacherVacancyResponse, String> {
-    sqlx::query_as::<_, TeacherVacancyResponse>(
-        r#"
-        INSERT INTO academic_schema.teacher_vacancies (
-            academic_year_id, subject_id, grade_level_id, position_title,
-            employment_type, quota, required_documents, opened_at
-        )
-        VALUES (
-            $1, $2, $3, $4,
-            COALESCE($5, 'CONTRACT'), COALESCE($6, 1), COALESCE($7, '[]'::jsonb), NOW()
-        )
-        RETURNING id, academic_year_id, position_title, employment_type, quota, status
-        "#,
-    )
-    .bind(req.academic_year_id)
-    .bind(req.subject_id)
-    .bind(req.grade_level_id)
-    .bind(req.position_title.trim())
-    .bind(req.employment_type.as_deref())
-    .bind(req.quota)
-    .bind(&req.required_documents)
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeacherVacancyResponse>(academic_sql!("create_teacher_vacancy.sql"))
+        .bind(req.academic_year_id)
+        .bind(req.subject_id)
+        .bind(req.grade_level_id)
+        .bind(req.position_title.trim())
+        .bind(req.employment_type.as_deref())
+        .bind(req.quota)
+        .bind(&req.required_documents)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn create_teacher_application(
     pool: &Pool<Postgres>,
     req: &CreateTeacherApplicationRequest,
 ) -> Result<TeacherApplicationResponse, String> {
-    sqlx::query_as::<_, TeacherApplicationResponse>(
-        r#"
-        INSERT INTO academic_schema.teacher_applications (
-            vacancy_id, applicant_user_id, full_name, email, phone, nip, nuptk,
-            education_level, major, years_experience, documents, notes
-        )
-        VALUES (
-            $1, $2, $3, $4, $5, $6, $7,
-            $8, $9, COALESCE($10, 0), COALESCE($11, '[]'::jsonb), $12
-        )
-        RETURNING id, vacancy_id, full_name, status
-        "#,
-    )
-    .bind(req.vacancy_id)
-    .bind(req.applicant_user_id)
-    .bind(req.full_name.trim())
-    .bind(req.email.as_deref())
-    .bind(req.phone.as_deref())
-    .bind(req.nip.as_deref())
-    .bind(req.nuptk.as_deref())
-    .bind(req.education_level.as_deref())
-    .bind(req.major.as_deref())
-    .bind(req.years_experience)
-    .bind(&req.documents)
-    .bind(req.notes.as_deref())
-    .fetch_one(pool)
-    .await
-    .map_err(|e| e.to_string())
+    sqlx::query_as::<_, TeacherApplicationResponse>(academic_sql!("create_teacher_application.sql"))
+        .bind(req.vacancy_id)
+        .bind(req.applicant_user_id)
+        .bind(req.full_name.trim())
+        .bind(req.email.as_deref())
+        .bind(req.phone.as_deref())
+        .bind(req.nip.as_deref())
+        .bind(req.nuptk.as_deref())
+        .bind(req.education_level.as_deref())
+        .bind(req.major.as_deref())
+        .bind(req.years_experience)
+        .bind(&req.documents)
+        .bind(req.notes.as_deref())
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 pub async fn decide_teacher_application(
@@ -857,9 +688,9 @@ pub async fn decide_teacher_application(
     req: &TeacherApplicationDecisionRequest,
 ) -> Result<TeacherApplicationResponse, String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    let current = sqlx::query_as::<_, AdmissionStatusRow>(
-        "SELECT id, status FROM academic_schema.teacher_applications WHERE id = $1",
-    )
+    let current = sqlx::query_as::<_, AdmissionStatusRow>(academic_sql!(
+        "find_teacher_application_status.sql"
+    ))
     .bind(id)
     .fetch_optional(&mut *tx)
     .await
@@ -867,15 +698,9 @@ pub async fn decide_teacher_application(
     .ok_or_else(|| "Teacher application not found".to_string())?;
 
     let new_status = req.status.trim().to_uppercase();
-    let updated = sqlx::query_as::<_, TeacherApplicationResponse>(
-        r#"
-        UPDATE academic_schema.teacher_applications
-        SET status = $2, notes = COALESCE($3, notes),
-            decided_by = COALESCE($4, decided_by), decided_at = NOW()
-        WHERE id = $1
-        RETURNING id, vacancy_id, full_name, status
-        "#,
-    )
+    let updated = sqlx::query_as::<_, TeacherApplicationResponse>(academic_sql!(
+        "update_teacher_application_decision.sql"
+    ))
     .bind(id)
     .bind(&new_status)
     .bind(req.reason.as_deref())
@@ -884,14 +709,9 @@ pub async fn decide_teacher_application(
     .await
     .map_err(|e| e.to_string())?;
 
-    sqlx::query(
-        r#"
-        INSERT INTO academic_schema.teacher_application_status_history (
-            teacher_application_id, from_status, to_status, reason, actor_user_id
-        )
-        VALUES ($1, $2, $3, $4, $5)
-        "#,
-    )
+    sqlx::query(academic_sql!(
+        "insert_teacher_application_status_history.sql"
+    ))
     .bind(id)
     .bind(&current.status)
     .bind(&new_status)

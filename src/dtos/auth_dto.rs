@@ -72,7 +72,17 @@ pub struct UserPermissionsResponse {
 pub struct UserListQuery {
     pub search: Option<String>,
     pub is_active: Option<bool>,
+    #[param(minimum = 1)]
     pub page: Option<u32>,
+    #[param(minimum = 1, maximum = 100)]
+    pub per_page: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct SessionListQuery {
+    #[param(minimum = 1)]
+    pub page: Option<u32>,
+    #[param(minimum = 1, maximum = 100)]
     pub per_page: Option<u32>,
 }
 
@@ -80,5 +90,17 @@ pub struct UserListQuery {
 pub struct AuditLogQuery {
     pub user_id: Option<i64>,
     pub event_type: Option<String>,
-    pub limit: Option<i64>,
+    #[param(minimum = 1)]
+    pub page: Option<u32>,
+    #[param(minimum = 1, maximum = 100)]
+    pub per_page: Option<u32>,
+    /// Legacy alias for `per_page` when `per_page` is omitted.
+    #[param(minimum = 1, maximum = 100)]
+    pub limit: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct MenuListQuery {
+    /// Return nested tree (children[]) when true. Default: false (flat list).
+    pub tree: Option<bool>,
 }

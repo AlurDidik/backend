@@ -24,22 +24,14 @@ pub use services::auth_service as auth;
 rust_i18n::i18n!("locales", fallback = "en");
 
 use std::env;
-use std::time::Duration;
 
 use axum::Router;
-use axum::error_handling::HandleErrorLayer;
 use axum::http::HeaderValue;
 use axum::middleware::from_fn;
 use sqlx::{Pool, Postgres};
-use tower::buffer::BufferLayer;
-use tower::limit::RateLimitLayer;
-use tower::load_shed::LoadShedLayer;
-use tower::{BoxError, ServiceBuilder};
 use utoipa::OpenApi;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa_swagger_ui::SwaggerUi;
-
-use crate::error::AppError;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -111,13 +103,11 @@ pub fn merged_openapi() -> utoipa::openapi::OpenApi {
             &mut item.patch,
             &mut item.delete,
         ];
-        for op in ops {
-            if let Some(op) = op {
-                if is_public {
-                    op.security = Some(Vec::new()); // no auth
-                } else {
-                    op.security = Some(vec![bearer_req.clone()]);
-                }
+        for op in ops.into_iter().flatten() {
+            if is_public {
+                op.security = Some(Vec::new()); // no auth
+            } else {
+                op.security = Some(vec![bearer_req.clone()]);
             }
         }
     }
@@ -131,7 +121,23 @@ pub fn swagger_ui() -> SwaggerUi {
 
 /// Build the application router with separated Auth & Academic API routes and a unified Swagger UI.
 pub fn create_app(pool: Pool<Postgres>) -> Router {
-    let router = Router::new()
+    let max_requests = env::var("RATE_LIMIT_MAX_REQUESTS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(120);
+    let refill_secs = env::var("RATE_LIMIT_REFILL_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .unwrap_or(60);
+    tracing::info!(
+        max_requests,
+        refill_secs,
+        "Per-IP API rate limiting enabled -> AppError::RateLimit/429"
+    );
+
+    let api_limiter = utils::rate_limit::IpRateLimiter::new(max_requests, refill_secs);
+
+    let api_router = Router::new()
         .nest("/api/v1/auth", routes::auth::auth_router(pool.clone()))
         .nest(
             "/api/v1/academic",
@@ -141,41 +147,13 @@ pub fn create_app(pool: Pool<Postgres>) -> Router {
             "/api/v1/public/ppdb",
             routes::ppdb_public::ppdb_public_router(pool),
         )
-        .merge(swagger_ui());
-
-    let max_requests = env::var("RATE_LIMIT_MAX_REQUESTS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(20);
-    let refill_secs = env::var("RATE_LIMIT_REFILL_SECS")
-        .ok()
-        .and_then(|v| v.parse::<u64>().ok())
-        .unwrap_or(60);
-    tracing::info!(
-        max_requests,
-        refill_secs,
-        "Rate limiting enabled (tower::limit::RateLimitLayer -> AppError::RateLimit/429)"
-    );
-
-    let rate_limit_layer = ServiceBuilder::new()
-        .layer(HandleErrorLayer::new(|err: BoxError| async move {
-            if err.is::<tower::load_shed::error::Overloaded>() {
-                tracing::warn!(error = %err, "Request rejected by rate limiter");
-                AppError::rate_limit()
-            } else {
-                tracing::error!(error = %err, "Unhandled service middleware error");
-                AppError::internal("error.service_unavailable")
-            }
-        }))
-        .layer(LoadShedLayer::new())
-        .layer(BufferLayer::new(1))
-        .layer(RateLimitLayer::new(
-            max_requests,
-            Duration::from_secs(refill_secs),
+        .route_layer(axum::middleware::from_fn_with_state(
+            api_limiter,
+            utils::rate_limit::ip_rate_limit_middleware,
         ));
 
-    router
-        .layer(rate_limit_layer)
+    api_router
+        .merge(swagger_ui())
         .layer(from_fn(timing_middleware))
         .layer(from_fn(logging::http_logging_middleware))
         .layer(from_fn(locale_middleware))

@@ -9,6 +9,8 @@ pub struct JwtClaims {
     pub username: String,
     pub full_name: String,
     pub roles: Vec<String>,
+    #[serde(default)]
+    pub permissions: Vec<String>,
     pub sid: String,
     pub iat: usize,
     pub exp: usize,
@@ -34,6 +36,7 @@ pub fn issue_access_token(
     username: &str,
     full_name: &str,
     role_codes: &[String],
+    permission_codes: &[String],
     session_id: Uuid,
 ) -> Result<(String, i64), String> {
     let ttl = jwt_access_expires_secs();
@@ -43,6 +46,7 @@ pub fn issue_access_token(
         username: username.to_string(),
         full_name: full_name.to_string(),
         roles: role_codes.to_vec(),
+        permissions: permission_codes.to_vec(),
         sid: session_id.to_string(),
         iat: now,
         exp: now + ttl as usize,
