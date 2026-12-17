@@ -319,7 +319,7 @@ async fn create_admission_handler(
     State(pool): State<Pool<Postgres>>,
     Json(payload): Json<CreateAdmissionRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    let res = create_admission(&pool, &payload.admission, payload.applicant_user_id).await?;
+    let res = create_admission(&pool, &payload.admission, Some(payload.applicant_user_id)).await?;
     Ok((StatusCode::CREATED, Json(res)).into_response())
 }
 

@@ -147,6 +147,15 @@ impl AppError {
         }
     }
 
+    /// Create a `RateLimit` error with an explicit retry window in seconds.
+    pub fn rate_limit_with_retry(retry_after_seconds: u64) -> Self {
+        let secs = retry_after_seconds.max(1);
+        Self::RateLimit {
+            message: crate::tr!("error.rate_limit_exceeded", seconds = secs),
+            retry_after_seconds: Some(secs),
+        }
+    }
+
     pub fn status_code(&self) -> StatusCode {
         match self {
             AppError::BadRequest(_) => StatusCode::BAD_REQUEST,
@@ -207,12 +216,10 @@ impl AppError {
                 response = response.with_details(details.clone());
             }
             AppError::RateLimit {
-                retry_after_seconds,
+                retry_after_seconds: Some(secs),
                 ..
             } => {
-                if let Some(secs) = retry_after_seconds {
-                    response = response.with_retry_after_seconds(*secs);
-                }
+                response = response.with_retry_after_seconds(*secs);
             }
             _ => {}
         }
@@ -379,14 +386,13 @@ impl IntoResponse for AppError {
 
         // Propagate request ID as trace_id hint if present (middleware sets header).
         // (We can't read request extensions here, but clients can use X-Request-ID header.)
-        if status == StatusCode::TOO_MANY_REQUESTS {
-            if let Some(secs) = retry_after {
-                if let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string()) {
-                    response
-                        .headers_mut()
-                        .insert(axum::http::header::RETRY_AFTER, value);
-                }
-            }
+        if status == StatusCode::TOO_MANY_REQUESTS
+            && let Some(secs) = retry_after
+            && let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string())
+        {
+            response
+                .headers_mut()
+                .insert(axum::http::header::RETRY_AFTER, value);
         }
 
         response

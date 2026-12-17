@@ -210,11 +210,11 @@ impl log::Log for TracingLogBridge {
     fn flush(&self) {}
 }
 
-static LOG_BRIDGE: TracingLogBridge = TracingLogBridge;
+static G_LOG_BRIDGE: TracingLogBridge = TracingLogBridge;
 
 fn init_log_bridge() {
     // If a logger was already installed (e.g. by another init path), keep it.
-    if log::set_logger(&LOG_BRIDGE).is_ok() {
+    if log::set_logger(&G_LOG_BRIDGE).is_ok() {
         log::set_max_level(log::LevelFilter::Debug);
     }
 }
@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn test_dated_log_file_path_app_year_month_date() {
         let target = resolve_log_target(None, Some("logs"), Some("alurdidik"));
-        let date = NaiveDate::from_ymd_opt(2026, 12, 15).unwrap();
+        let date = NaiveDate::from_ymd_opt(2026, 12, 15).expect("valid test date");
         assert_eq!(
             dated_log_file_path(&target, date),
             PathBuf::from("logs/alurdidik/2026/12/2026-12-15.log")

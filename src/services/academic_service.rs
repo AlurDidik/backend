@@ -245,8 +245,47 @@ pub struct TeacherApplicationDecisionRequest {
 pub async fn create_admission(
     pool: &Pool<Postgres>,
     req: &RegisterAdmission,
-    applicant_user_id: i64,
+    applicant_user_id: Option<i64>,
 ) -> Result<AdmissionResponse, AppError> {
+    if req.full_name.trim().is_empty() {
+        return Err(AppError::bad_request("full_name is required"));
+    }
+    let gender = req.gender.trim().to_uppercase();
+    if !matches!(gender.as_str(), "L" | "P") {
+        return Err(AppError::bad_request("gender must be 'L' or 'P'"));
+    }
+    let track = req.admission_track.trim().to_uppercase();
+    if !matches!(
+        track.as_str(),
+        "ZONASI" | "PRESTASI" | "AFIRMASI" | "PERPINDAHAN" | "REGULER"
+    ) {
+        return Err(AppError::bad_request(
+            "admission_track must be one of ZONASI, PRESTASI, AFIRMASI, PERPINDAHAN, REGULER",
+        ));
+    }
+
+    if applicant_user_id.is_none()
+        && let Some(period_id) = req.admission_period_id
+    {
+        let is_active: Option<bool> = sqlx::query_scalar(
+            "SELECT is_active FROM academic_schema.admission_periods WHERE id = $1",
+        )
+        .bind(period_id)
+        .fetch_optional(pool)
+        .await
+        .map_err(|e| AppError::database(e.to_string()))?;
+
+        match is_active {
+            None => return Err(AppError::not_found("Admission period not found")),
+            Some(false) => {
+                return Err(AppError::bad_request(
+                    "Admission period is not currently active",
+                ));
+            }
+            Some(true) => {}
+        }
+    }
+
     let reg_no = format!(
         "PPDB-{}",
         Uuid::new_v4().simple().to_string()[..8].to_uppercase()
@@ -275,14 +314,14 @@ pub async fn create_admission(
     .bind(req.target_grade_level_id)
     .bind(req.target_class_room_id)
     .bind(req.full_name.trim())
-    .bind(req.gender.trim())
+    .bind(&gender)
     .bind(req.religion.as_deref())
     .bind(req.birth_place.as_deref())
     .bind(req.birth_date.trim())
     .bind(req.previous_school.as_deref())
     .bind(req.nisn.as_deref())
     .bind(req.national_id.as_deref())
-    .bind(req.admission_track.trim().to_uppercase())
+    .bind(&track)
     .bind(req.is_twin)
     .bind(req.sibling_group_id.as_deref())
     .bind(&req.criteria_scores)
@@ -659,6 +698,39 @@ pub async fn add_admission_document(
     .fetch_one(pool)
     .await
     .map_err(|e| e.to_string())
+}
+
+/// Public-safe document attachment that checks admission existence and open status.
+pub async fn add_public_admission_document(
+    pool: &Pool<Postgres>,
+    req: &AdmissionDocumentRequest,
+) -> Result<AdmissionDocumentResponse, AppError> {
+    if req.document_type.trim().is_empty() || req.file_url.trim().is_empty() {
+        return Err(AppError::bad_request(
+            "document_type and file_url are required",
+        ));
+    }
+
+    let status: Option<String> =
+        sqlx::query_scalar("SELECT status FROM academic_schema.admissions WHERE id = $1")
+            .bind(req.admission_id)
+            .fetch_optional(pool)
+            .await
+            .map_err(|e| AppError::database(e.to_string()))?;
+
+    match status.as_deref() {
+        None => return Err(AppError::not_found("Admission registration not found")),
+        Some("REJECTED") | Some("ENROLLED") => {
+            return Err(AppError::bad_request(
+                "Documents cannot be uploaded for closed admissions",
+            ));
+        }
+        Some(_) => {}
+    }
+
+    add_admission_document(pool, req)
+        .await
+        .map_err(AppError::bad_request)
 }
 
 pub async fn create_transfer(

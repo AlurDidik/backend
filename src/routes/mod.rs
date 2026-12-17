@@ -1,10 +1,11 @@
 pub mod academic;
 pub mod auth;
+pub mod ppdb_public;
 
 use axum::{Json, http::StatusCode};
 
-use crate::error::AppError;
 pub use crate::dtos::{ErrorBody, ErrorDetail, ErrorResponse, MessageResponse};
+use crate::error::AppError;
 
 /// Convert an `AppError` into a `(StatusCode, Json(ErrorResponse))` response.
 ///

@@ -838,7 +838,9 @@ async fn upsert_menu_handler(
     Json(payload): Json<UpsertMenuRequest>,
 ) -> Result<impl IntoResponse, AppError> {
     require_admin_claims(&claims)?;
-    let res = upsert_menu(&pool, &payload).await.map_err(AppError::bad_request)?;
+    let res = upsert_menu(&pool, &payload)
+        .await
+        .map_err(AppError::bad_request)?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
@@ -864,7 +866,11 @@ async fn update_menu_handler(
 ) -> Result<impl IntoResponse, AppError> {
     require_admin_claims(&claims)?;
     let res = update_menu(&pool, id, &payload).await.map_err(|e| {
-        if e.contains("not found") { AppError::not_found(e) } else { AppError::bad_request(e) }
+        if e.contains("not found") {
+            AppError::not_found(e)
+        } else {
+            AppError::bad_request(e)
+        }
     })?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
@@ -888,9 +894,19 @@ async fn delete_menu_handler(
 ) -> Result<impl IntoResponse, AppError> {
     require_admin_claims(&claims)?;
     delete_menu(&pool, id).await.map_err(|e| {
-        if e.contains("not found") { AppError::not_found(e) } else { AppError::bad_request(e) }
+        if e.contains("not found") {
+            AppError::not_found(e)
+        } else {
+            AppError::bad_request(e)
+        }
     })?;
-    Ok((StatusCode::OK, Json(MessageResponse { message: "Menu deleted successfully".to_string() })).into_response())
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Menu deleted successfully".to_string(),
+        }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(

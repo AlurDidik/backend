@@ -1,13 +1,14 @@
-use sqlx::Executor;
+//! Database module for managing PostgreSQL connection pooling.
+//!
+//! Runtime startup is intentionally connection-only (no DDL).
+//! Schema changes should be applied via out-of-band migrations (see `migrations/`).
+//! For legacy/local bootstrap only, set `DB_RUN_SCHEMA_MIGRATIONS=true`.
+
 use sqlx::ConnectOptions;
-use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
+use sqlx::Executor;
 use sqlx::Pool;
-/// Database module for managing PostgreSQL connection pooling.
-///
-/// Runtime startup is intentionally connection-only (no DDL).
-/// Schema changes should be applied via out-of-band migrations (see `migrations/`).
-/// For legacy/local bootstrap only, set `DB_RUN_SCHEMA_MIGRATIONS=true`.
 use sqlx::Postgres;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use std::str::FromStr;
 use std::time::Duration;
 use tracing::{info, warn};
@@ -87,8 +88,8 @@ pub async fn init_pool(database_url: &str) -> Result<Pool<Postgres>, sqlx::Error
         .options([("application_name", "alurdidik-backend")]);
 
     // Apply connect timeout on the TCP connect options.
-    let connect_opts = connect_opts
-        .log_slow_statements(log::LevelFilter::Warn, Duration::from_secs(2));
+    let connect_opts =
+        connect_opts.log_slow_statements(log::LevelFilter::Warn, Duration::from_secs(2));
 
     // Note: sqlx PgConnectOptions doesn't expose a builder named connect_timeout in all versions;
     // we enforce acquire_timeout at pool level and keep DB_CONNECT_TIMEOUT_SECS for deploy/docs.
@@ -102,7 +103,9 @@ pub async fn init_pool(database_url: &str) -> Result<Pool<Postgres>, sqlx::Error
         .unwrap_or(false);
 
     if run_ddl {
-        warn!("DB_RUN_SCHEMA_MIGRATIONS=true: running legacy startup schema bootstrap (not recommended for Neki/production)");
+        warn!(
+            "DB_RUN_SCHEMA_MIGRATIONS=true: running legacy startup schema bootstrap (not recommended for Neki/production)"
+        );
         run_schema_migrations(&pool).await?;
         info!("Database pool initialized (legacy schema bootstrap executed)");
     } else {

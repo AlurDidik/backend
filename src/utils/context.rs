@@ -1,7 +1,7 @@
-use axum::http::{header, HeaderMap};
+use axum::http::{HeaderMap, header};
 
 use crate::error::AppError;
-use crate::utils::jwt::{verify_access_token, JwtClaims};
+use crate::utils::jwt::{JwtClaims, verify_access_token};
 
 pub fn extract_client_context(
     headers: &HeaderMap,

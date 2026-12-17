@@ -1,3 +1,4 @@
+use crate::error::AppError;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::{Pool, Postgres};
@@ -39,6 +40,52 @@ pub struct AdmissionQuotaItem {
     pub quota_used: i32,
     pub quota_remaining: i32,
     pub is_active: bool,
+}
+
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct PublicAdmissionDocumentItem {
+    pub id: i64,
+    pub document_type: String,
+    pub file_url: String,
+    pub verification_status: String,
+    pub notes: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct PublicAdmissionStatusHistoryItem {
+    pub from_status: Option<String>,
+    pub to_status: String,
+    pub reason: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Debug, Serialize, ToSchema, sqlx::FromRow)]
+pub struct PublicAdmissionStatusRow {
+    pub id: i64,
+    pub registration_number: String,
+    pub academic_year_id: i64,
+    pub admission_period_id: Option<i64>,
+    pub full_name: String,
+    pub admission_track: String,
+    pub status: String,
+    pub target_grade_level_id: Option<i16>,
+    pub submitted_at: String,
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub struct PublicAdmissionStatusItem {
+    pub id: i64,
+    pub registration_number: String,
+    pub academic_year_id: i64,
+    pub admission_period_id: Option<i64>,
+    pub full_name: String,
+    pub admission_track: String,
+    pub status: String,
+    pub target_grade_level_id: Option<i16>,
+    pub submitted_at: String,
+    pub documents: Vec<PublicAdmissionDocumentItem>,
+    pub status_history: Vec<PublicAdmissionStatusHistoryItem>,
 }
 
 #[derive(Debug, Deserialize, ToSchema)]
@@ -427,6 +474,178 @@ pub async fn list_admission_quotas(
     .fetch_all(pool)
     .await
     .map_err(|e| e.to_string())
+}
+
+/// List active PPDB admission periods for public applicants.
+pub async fn list_active_admission_periods(
+    pool: &Pool<Postgres>,
+    academic_year_id: Option<i64>,
+) -> Result<Vec<AdmissionPeriodItem>, AppError> {
+    sqlx::query_as::<_, AdmissionPeriodItem>(
+        r#"
+        SELECT
+            id, academic_year_id, name, grade_level_id, admission_type,
+            registration_start_at::text AS registration_start_at,
+            registration_end_at::text AS registration_end_at,
+            is_active
+        FROM academic_schema.admission_periods
+        WHERE is_active = TRUE
+          AND ($1::bigint IS NULL OR academic_year_id = $1)
+        ORDER BY id DESC
+        "#,
+    )
+    .bind(academic_year_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))
+}
+
+/// List active PPDB admission quotas for a specific period.
+pub async fn list_active_admission_quotas(
+    pool: &Pool<Postgres>,
+    admission_period_id: i64,
+) -> Result<Vec<AdmissionQuotaItem>, AppError> {
+    sqlx::query_as::<_, AdmissionQuotaItem>(
+        r#"
+        SELECT
+            id, admission_period_id, track, grade_level_id,
+            quota_total, quota_used,
+            GREATEST(quota_total - quota_used, 0) AS quota_remaining,
+            is_active
+        FROM academic_schema.admission_quotas
+        WHERE admission_period_id = $1
+          AND is_active = TRUE
+        ORDER BY track ASC
+        "#,
+    )
+    .bind(admission_period_id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))
+}
+
+/// List active academic years for public PPDB forms.
+pub async fn list_active_academic_years(
+    pool: &Pool<Postgres>,
+) -> Result<Vec<AcademicYearItem>, AppError> {
+    sqlx::query_as::<_, AcademicYearItem>(
+        r#"
+        SELECT id, name, start_date::text AS start_date, end_date::text AS end_date, term_system, is_active
+        FROM academic_schema.academic_years
+        WHERE is_active = TRUE
+        ORDER BY id DESC
+        "#,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))
+}
+
+/// List grade levels for public PPDB registration forms.
+pub async fn list_public_grade_levels(
+    pool: &Pool<Postgres>,
+) -> Result<Vec<GradeLevelItem>, AppError> {
+    sqlx::query_as::<_, GradeLevelItem>(
+        r#"
+        SELECT id, level_order, name, is_graduation_level
+        FROM academic_schema.grade_levels
+        ORDER BY level_order ASC
+        "#,
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))
+}
+
+/// Resolve admission ID by registration number for public document uploads.
+pub async fn resolve_public_admission_id(
+    pool: &Pool<Postgres>,
+    registration_number: &str,
+) -> Result<i64, AppError> {
+    let reg_no = registration_number.trim().to_uppercase();
+    if reg_no.is_empty() {
+        return Err(AppError::bad_request("registration_number is required"));
+    }
+
+    sqlx::query_scalar::<_, i64>(
+        "SELECT id FROM academic_schema.admissions WHERE UPPER(registration_number) = $1",
+    )
+    .bind(&reg_no)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))?
+    .ok_or_else(|| AppError::not_found("Admission registration not found"))
+}
+
+/// Look up public PPDB admission status, documents, and timeline by registration number (omits sensitive PII).
+pub async fn get_public_admission_status(
+    pool: &Pool<Postgres>,
+    registration_number: &str,
+) -> Result<PublicAdmissionStatusItem, AppError> {
+    let reg_no = registration_number.trim().to_uppercase();
+    if reg_no.is_empty() {
+        return Err(AppError::bad_request("registration_number is required"));
+    }
+
+    let row = sqlx::query_as::<_, PublicAdmissionStatusRow>(
+        r#"
+        SELECT
+            id, registration_number, academic_year_id, admission_period_id,
+            full_name, admission_track, status, target_grade_level_id,
+            submitted_at::text AS submitted_at
+        FROM academic_schema.admissions
+        WHERE UPPER(registration_number) = $1
+        "#,
+    )
+    .bind(&reg_no)
+    .fetch_optional(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))?
+    .ok_or_else(|| AppError::not_found("Admission registration not found"))?;
+
+    let documents = sqlx::query_as::<_, PublicAdmissionDocumentItem>(
+        r#"
+        SELECT
+            id, document_type, file_url, verification_status, notes,
+            created_at::text AS created_at
+        FROM academic_schema.admission_documents
+        WHERE admission_id = $1
+        ORDER BY id ASC
+        "#,
+    )
+    .bind(row.id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))?;
+
+    let status_history = sqlx::query_as::<_, PublicAdmissionStatusHistoryItem>(
+        r#"
+        SELECT
+            from_status, to_status, reason,
+            created_at::text AS created_at
+        FROM academic_schema.admission_status_history
+        WHERE admission_id = $1
+        ORDER BY id ASC
+        "#,
+    )
+    .bind(row.id)
+    .fetch_all(pool)
+    .await
+    .map_err(|e| AppError::database(e.to_string()))?;
+
+    Ok(PublicAdmissionStatusItem {
+        id: row.id,
+        registration_number: row.registration_number,
+        academic_year_id: row.academic_year_id,
+        admission_period_id: row.admission_period_id,
+        full_name: row.full_name,
+        admission_track: row.admission_track,
+        status: row.status,
+        target_grade_level_id: row.target_grade_level_id,
+        submitted_at: row.submitted_at,
+        documents,
+        status_history,
+    })
 }
 
 pub async fn verify_admission_document(
@@ -880,10 +1099,12 @@ pub async fn auto_assign_classes(
         sibling_group_id: Option<String>,
     }
 
-    let rooms = get_classroom_availability(pool, req.academic_year_id, Some(req.grade_level_id))
-        .await?;
+    let rooms =
+        get_classroom_availability(pool, req.academic_year_id, Some(req.grade_level_id)).await?;
     if rooms.is_empty() {
-        return Err("No classrooms available for the given academic year and grade level".to_string());
+        return Err(
+            "No classrooms available for the given academic year and grade level".to_string(),
+        );
     }
 
     let students = sqlx::query_as::<_, UnassignedStudent>(
@@ -909,7 +1130,8 @@ pub async fn auto_assign_classes(
         .collect();
     let mut assigned_count = 0usize;
     let mut skipped_count = 0usize;
-    let mut twin_rooms: std::collections::HashMap<String, Vec<i64>> = std::collections::HashMap::new();
+    let mut twin_rooms: std::collections::HashMap<String, Vec<i64>> =
+        std::collections::HashMap::new();
 
     for (idx, student) in students.iter().enumerate() {
         let mut chosen_idx: Option<usize> = None;

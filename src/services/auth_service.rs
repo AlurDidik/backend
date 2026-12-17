@@ -376,14 +376,7 @@ pub async fn login(
         .execute(pool)
         .await;
 
-        let _ = record_audit_log(
-            pool,
-            Some(user.id),
-            "LOGIN_FAILED",
-            ip_address,
-            user_agent,
-        )
-        .await;
+        let _ = record_audit_log(pool, Some(user.id), "LOGIN_FAILED", ip_address, user_agent).await;
 
         return Err(AppError::unauthorized("Invalid credentials"));
     }
@@ -426,23 +419,11 @@ pub async fn login(
     .await
     .map_err(|e| AppError::database(e.to_string()))?;
 
-    let (access_token, expires_in) = issue_access_token(
-        user.id,
-        &user.username,
-        &user.full_name,
-        &roles,
-        session_id,
-    )
-    .map_err(AppError::internal)?;
+    let (access_token, expires_in) =
+        issue_access_token(user.id, &user.username, &user.full_name, &roles, session_id)
+            .map_err(AppError::internal)?;
 
-    let _ = record_audit_log(
-        pool,
-        Some(user.id),
-        "LOGIN_SUCCESS",
-        ip_address,
-        user_agent,
-    )
-    .await;
+    let _ = record_audit_log(pool, Some(user.id), "LOGIN_SUCCESS", ip_address, user_agent).await;
 
     Ok(LoginResponse {
         access_token,

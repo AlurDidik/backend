@@ -56,7 +56,7 @@ All service functions accept a shared `&Pool<Postgres>` connection pool:
 
 ## API Routes & Swagger UI
 
-The HTTP server (`axum`) separates Auth and Academic routes and mounts an independent OpenAPI spec + Swagger UI for each:
+The HTTP server (`axum`) separates Auth, Academic, and PPDB Public routes and mounts an independent OpenAPI spec + Swagger UI for each:
 
 - **Auth API** (`/api/v1/auth`)
   - Swagger UI: `http://localhost:8080/api/v1/auth/docs`
@@ -73,6 +73,18 @@ The HTTP server (`axum`) separates Auth and Academic routes and mounts an indepe
   - `GET /api/v1/academic/students/{id}`
   - `PUT /api/v1/academic/reports/{report_id}/publish`
   - `GET /api/v1/academic/students/{student_id}/reports/{academic_term_id}`
+- **PPDB Public API** (`/api/v1/public/ppdb`, no auth required, per-IP rate limited)
+  - Swagger UI: `http://localhost:8080/api/v1/public/ppdb/docs`
+  - OpenAPI JSON: `http://localhost:8080/api/v1/public/ppdb/openapi.json`
+  - Rate limit: default `10` requests / `60` seconds per client IP (`429 Too Many Requests` with `Retry-After` header, `retry_after_seconds`, and localized try-again message; `X-RateLimit-Limit`, `X-RateLimit-Remaining`, `X-RateLimit-Reset` on allowed responses)
+  - `GET /api/v1/public/ppdb/academic-years`
+  - `GET /api/v1/public/ppdb/grade-levels`
+  - `GET /api/v1/public/ppdb/periods`
+  - `GET /api/v1/public/ppdb/periods/{id}/quotas`
+  - `POST /api/v1/public/ppdb/admissions`
+  - `POST /api/v1/public/ppdb/admissions/{id}/documents`
+  - `POST /api/v1/public/ppdb/registrations/{registration_number}/documents`
+  - `GET /api/v1/public/ppdb/status?registration_number=PPDB-XXXX`
 
 ## Setup & Running
 
@@ -85,6 +97,14 @@ Create a `.env` file in `backend/` (or export in your shell):
 
 ```env
 DATABASE_URL=postgresql://postgres:password@localhost:5432/alurdidik
+
+# Optional rate limiting
+# Global rate limit (defaults: 20 requests / 60s)
+RATE_LIMIT_MAX_REQUESTS=20
+RATE_LIMIT_REFILL_SECS=60
+# Per-IP rate limit for /api/v1/public/ppdb/* (defaults: 10 requests / 60s)
+PPDB_RATE_LIMIT_MAX_REQUESTS=10
+PPDB_RATE_LIMIT_WINDOW_SECS=60
 
 # Optional logging configuration (saved under <LOG_DIR>/<APP_NAME>/YYYY/MM/YYYY-MM-DD.log)
 LOG_DIR=logs

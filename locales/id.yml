@@ -13,7 +13,7 @@ id:
     password_error: "Kata sandi tidak valid."
     token_error: "Token tidak valid atau kedaluwarsa."
     rate_limit_exceeded: "Batas permintaan terlampaui. Coba lagi dalam %{seconds} detik."
-    rate_limit_exceeded_no_window: "Batas permintaan terlampaui."
+    rate_limit_exceeded_no_window: "Batas permintaan terlampaui. Silakan coba beberapa saat lagi."
     service_unavailable: "Layanan sementara tidak tersedia."
     rate_limiter_state_poisoned: "Status rate limiter rusak."
 

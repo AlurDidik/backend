@@ -3,6 +3,7 @@ use uuid::Uuid;
 
 use backend::routes::academic::AcademicApiDoc;
 use backend::routes::auth::AuthApiDoc;
+use backend::routes::ppdb_public::PpdbPublicApiDoc;
 use backend::utils::jwt::{issue_access_token, verify_access_token};
 use backend::utils::password::{hash_password, verify_password};
 
@@ -27,6 +28,24 @@ fn academic_openapi_spec_contains_expected_paths() {
     assert!(paths.contains_key("/api/v1/academic/admissions"));
     assert!(paths.contains_key("/api/v1/academic/enrollments"));
     assert!(paths.contains_key("/api/v1/academic/class-rooms/auto-assign"));
+}
+
+#[test]
+fn ppdb_public_openapi_spec_contains_expected_paths() {
+    let spec = PpdbPublicApiDoc::openapi();
+    let json = serde_json::to_value(&spec).expect("serialize ppdb public openapi");
+    let paths = json["paths"].as_object().expect("paths object");
+
+    assert!(paths.contains_key("/api/v1/public/ppdb/academic-years"));
+    assert!(paths.contains_key("/api/v1/public/ppdb/grade-levels"));
+    assert!(paths.contains_key("/api/v1/public/ppdb/periods"));
+    assert!(paths.contains_key("/api/v1/public/ppdb/periods/{id}/quotas"));
+    assert!(paths.contains_key("/api/v1/public/ppdb/admissions"));
+    assert!(paths.contains_key("/api/v1/public/ppdb/admissions/{id}/documents"));
+    assert!(
+        paths.contains_key("/api/v1/public/ppdb/registrations/{registration_number}/documents")
+    );
+    assert!(paths.contains_key("/api/v1/public/ppdb/status"));
 }
 
 #[test]

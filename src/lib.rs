@@ -1,3 +1,5 @@
+#![warn(clippy::all)]
+
 pub mod config;
 pub mod database;
 pub mod dtos;
@@ -14,15 +16,10 @@ pub mod utils;
 
 // Backward-compatible aliases (existing internal paths)
 pub use error as errors;
-
-#[path = "services/auth_service.rs"]
-pub mod auth;
-#[path = "repositories/auth_repository.rs"]
-pub mod auth_ops;
-#[path = "services/academic_service.rs"]
-pub mod academic;
-#[path = "repositories/academic_repository.rs"]
-pub mod academic_ops;
+pub use repositories::academic_repository as academic_ops;
+pub use repositories::auth_repository as auth_ops;
+pub use services::academic_service as academic;
+pub use services::auth_service as auth;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -45,9 +42,17 @@ use crate::error::AppError;
 pub fn create_app(pool: Pool<Postgres>) -> Router {
     let router = Router::new()
         .nest("/api/v1/auth", routes::auth::auth_router(pool.clone()))
-        .nest("/api/v1/academic", routes::academic::academic_router(pool))
+        .nest(
+            "/api/v1/academic",
+            routes::academic::academic_router(pool.clone()),
+        )
+        .nest(
+            "/api/v1/public/ppdb",
+            routes::ppdb_public::ppdb_public_router(pool),
+        )
         .merge(routes::auth::auth_swagger())
-        .merge(routes::academic::academic_swagger());
+        .merge(routes::academic::academic_swagger())
+        .merge(routes::ppdb_public::ppdb_public_swagger());
 
     let max_requests = env::var("RATE_LIMIT_MAX_REQUESTS")
         .ok()

@@ -13,7 +13,7 @@ en:
     password_error: "Invalid password."
     token_error: "Invalid or expired token."
     rate_limit_exceeded: "Rate limit exceeded. Try again in %{seconds} seconds."
-    rate_limit_exceeded_no_window: "Rate limit exceeded."
+    rate_limit_exceeded_no_window: "Rate limit exceeded. Please try again later."
     service_unavailable: "Service temporarily unavailable."
     rate_limiter_state_poisoned: "Rate limiter state poisoned."
 
