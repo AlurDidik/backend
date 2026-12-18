@@ -13,7 +13,10 @@ INSERT INTO auth_schema.roles (code, name, description) VALUES
 ('STUDENT', 'Student', 'Student self-service'),
 ('GUARDIAN', 'Guardian / Parent', 'Guardian monitoring'),
 ('APPLICANT', 'PPDB Applicant', 'PPDB applicant access')
-ON CONFLICT (code) DO NOTHING;
+ON CONFLICT (code) DO UPDATE SET
+  name = EXCLUDED.name,
+  description = EXCLUDED.description,
+  updated_at = NOW();
 
 -- 2. Top-level menus (all icons verified against Lucide)
 INSERT INTO auth_schema.menus (code, label, path, icon, menu_group, sort_order, parent_id, is_active)
@@ -78,15 +81,15 @@ VALUES
 ('teacher_vacancies', 'Lowongan Guru', '/rekrutmen-guru/lowongan', 'megaphone', 'Kepegawaian', 36, (SELECT id FROM auth_schema.menus WHERE code='teacher_recruitment'), true),
 ('teacher_applications', 'Lamaran Guru', '/rekrutmen-guru/lamaran', 'inbox', 'Kepegawaian', 37, (SELECT id FROM auth_schema.menus WHERE code='teacher_recruitment'), true),
 
-('students', 'Data Siswa', '/siswa', 'users', 'Akademik', 41, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
-('teachers', 'Data Guru', '/guru', 'graduation-cap', 'Akademik', 42, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
+('students', 'Data Siswa', '/kelas/siswa', 'users', 'Akademik', 41, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
+('teachers', 'Data Guru', '/kelas/guru', 'graduation-cap', 'Akademik', 42, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
 ('class_schedule', 'Jadwal & Kapasitas Kelas', '/kelas/kapasitas', 'layout-grid', 'Akademik', 43, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
 ('class_auto_assign', 'Penempatan Kelas Otomatis', '/kelas/penempatan', 'wand-sparkles', 'Akademik', 44, (SELECT id FROM auth_schema.menus WHERE code='class_rooms'), true),
 
 ('my_teaching_schedule', 'Jadwal Mengajar', '/kelas-ampuan/jadwal', 'clock', 'Pengajaran', 51, (SELECT id FROM auth_schema.menus WHERE code='my_classes'), true),
 ('grade_components_weights', 'Bobot Penilaian', '/penilaian/komponen/bobot', 'scale', 'Penilaian', 52, (SELECT id FROM auth_schema.menus WHERE code='grade_components'), true),
 ('grade_components_rubrics', 'Rubrik & KKM', '/penilaian/komponen/rubrik', 'list-checks', 'Penilaian', 53, (SELECT id FROM auth_schema.menus WHERE code='grade_components'), true),
-('subject_summaries', 'Rekap Nilai Mapel', '/penilaian/rekap', 'chart-column', 'Penilaian', 54, (SELECT id FROM auth_schema.menus WHERE code='student_grades'), true),
+('subject_summaries', 'Rekap Nilai Mapel', '/penilaian/nilai/rekap', 'chart-column', 'Penilaian', 54, (SELECT id FROM auth_schema.menus WHERE code='student_grades'), true),
 
 ('student_promotions', 'Kenaikan & Kelulusan', '/wali-kelas/kenaikan', 'award', 'Perwalian', 62, (SELECT id FROM auth_schema.menus WHERE code='homeroom_class'), true),
 ('attendance_daily', 'Input Absensi Harian', '/wali-kelas/absensi/harian', 'calendar-plus', 'Perwalian', 63, (SELECT id FROM auth_schema.menus WHERE code='attendance'), true),
@@ -96,14 +99,14 @@ VALUES
 ('report_attendance', 'Input Kehadiran Rapor', '/rapor/kehadiran', 'calendar-check-2', 'Evaluasi', 72, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
 ('report_publish', 'Publish Rapor', '/rapor/publish', 'send', 'Evaluasi', 73, (SELECT id FROM auth_schema.menus WHERE code='reports'), true),
 
-('my_schedule', 'Jadwal Pelajaran', '/siswa/jadwal', 'calendar-clock', 'Akademik', 83, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
-('my_attendance', 'Riwayat Kehadiran', '/siswa/kehadiran', 'calendar-check', 'Akademik', 84, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
+('my_schedule', 'Jadwal Pelajaran', '/siswa/kelas/jadwal', 'calendar-clock', 'Akademik', 83, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
+('my_attendance', 'Riwayat Kehadiran', '/siswa/kelas/kehadiran', 'calendar-check', 'Akademik', 84, (SELECT id FROM auth_schema.menus WHERE code='my_class_info'), true),
 ('my_grades_assignments', 'Nilai Tugas & Ujian', '/siswa/nilai/tugas', 'file-spreadsheet', 'Akademik', 85, (SELECT id FROM auth_schema.menus WHERE code='my_grades'), true),
 ('my_grades_transcript', 'Rekap Nilai Semester', '/siswa/nilai/rekap', 'award', 'Akademik', 86, (SELECT id FROM auth_schema.menus WHERE code='my_grades'), true),
 ('my_reports_history', 'Arsip Rapor', '/siswa/rapor/arsip', 'archive', 'Akademik', 87, (SELECT id FROM auth_schema.menus WHERE code='my_reports'), true),
 ('my_reports_download', 'Unduh Rapor PDF', '/siswa/rapor/unduh', 'download', 'Akademik', 88, (SELECT id FROM auth_schema.menus WHERE code='my_reports'), true),
 
-('child_attendance', 'Kehadiran Anak', '/wali/kehadiran', 'calendar-check', 'Pemantauan', 92, (SELECT id FROM auth_schema.menus WHERE code='child_progress'), true),
+('child_attendance', 'Kehadiran Anak', '/wali/progres/kehadiran', 'calendar-check', 'Pemantauan', 92, (SELECT id FROM auth_schema.menus WHERE code='child_progress'), true),
 ('child_reports_summary', 'Ringkasan Capaian', '/wali/rapor/ringkasan', 'chart-line', 'Pemantauan', 93, (SELECT id FROM auth_schema.menus WHERE code='child_reports'), true),
 ('child_reports_download', 'Unduh Rapor Anak', '/wali/rapor/unduh', 'download', 'Pemantauan', 94, (SELECT id FROM auth_schema.menus WHERE code='child_reports'), true),
 
@@ -123,6 +126,10 @@ ON CONFLICT (code) DO UPDATE SET
 
 -- 4. Permission matrix (actionable API/domain permissions)
 INSERT INTO auth_schema.permissions (code, name, description) VALUES
+('dashboard.read', 'Read Dashboard', 'View dashboard overview and summary'),
+('announcement.read', 'Read Announcements', 'View school announcements'),
+('announcement.manage', 'Manage Announcements', 'Create/update/publish announcements'),
+
 ('auth.users.read', 'Read Users', 'View users'),
 ('auth.users.manage', 'Manage Users', 'Create/update/disable users'),
 ('auth.roles.read', 'Read Roles', 'View roles'),
@@ -130,23 +137,56 @@ INSERT INTO auth_schema.permissions (code, name, description) VALUES
 ('auth.permissions.read', 'Read Permissions', 'View permissions'),
 ('auth.permissions.manage', 'Manage Permissions', 'Assign role permissions'),
 ('auth.audit.read', 'Read Audit Logs', 'View audit logs'),
+('auth.menus.read', 'Read Menus', 'View navigation menus and tree'),
 ('auth.menus.manage', 'Manage Menus', 'Create/update/delete menus'),
+('auth.sessions.read', 'Read Sessions', 'View active user sessions'),
+('auth.sessions.revoke', 'Revoke Sessions', 'Revoke active user sessions'),
 
 ('academic.master.read', 'Read Academic Master', 'View academic master data'),
 ('academic.master.manage', 'Manage Academic Master', 'Manage academic master data'),
+('teaching_assignment.read', 'Read Teaching Assignments', 'View teacher-subject-class assignments'),
+('teaching_assignment.manage', 'Manage Teaching Assignments', 'Assign teachers to classes and subjects'),
+('student.read', 'Read Students', 'View student directory and profiles'),
+('student.manage', 'Manage Students', 'Create/update/manage students'),
+('teacher.read', 'Read Teachers', 'View teacher directory and profiles'),
+('teacher.manage', 'Manage Teachers', 'Create/update/manage teachers'),
+('class.read', 'Read Classes', 'View classrooms and enrollments'),
+('class.manage', 'Manage Classes', 'Create/update/manage classrooms'),
+('class.auto_assign', 'Auto-Assign Classes', 'Run automatic classroom placement'),
+('attendance.read', 'Read Attendance', 'View attendance records'),
+('attendance.manage', 'Manage Attendance', 'Record and update attendance'),
+('schedule.read', 'Read Schedules', 'View class schedules'),
+('schedule.manage', 'Manage Schedules', 'Create/update/manage class schedules'),
+('promotion.read', 'Read Promotions', 'View student promotion and graduation status'),
+('promotion.manage', 'Manage Promotions', 'Process student promotion and graduation'),
+
 ('admission.read', 'Read Admissions', 'View PPDB/admissions'),
 ('admission.manage', 'Manage Admissions', 'Manage PPDB/admissions and decisions'),
+('admission.document.verify', 'Verify Admission Documents', 'Verify or reject PPDB applicant documents'),
+('admission.enroll', 'Enroll Admitted Students', 'Process PPDB re-registration and class placement'),
 ('transfer.read', 'Read Transfers', 'View student transfers'),
 ('transfer.manage', 'Manage Transfers', 'Manage student transfers'),
 ('teacher_recruitment.read', 'Read Teacher Recruitment', 'View vacancies/applications'),
 ('teacher_recruitment.manage', 'Manage Teacher Recruitment', 'Manage teacher recruitment'),
+
 ('grading.read', 'Read Grades', 'View grades/components'),
 ('grading.manage', 'Manage Grades', 'Input grades/components'),
+('grading.component.manage', 'Manage Grade Components', 'Configure grade weights, rubrics, and KKM'),
 ('report.read', 'Read Reports', 'View term reports'),
-('report.manage', 'Manage Reports', 'Calculate/publish reports'),
+('report.manage', 'Manage Reports', 'Calculate and prepare term reports'),
+('report.publish', 'Publish Reports', 'Publish finalized term reports'),
+('report.download', 'Download Reports', 'Download published report PDFs'),
+
+('notification.read', 'Read Notifications', 'View notifications'),
+('notification.manage', 'Manage Notifications', 'Manage notification preferences and status'),
+('account.read', 'Read Own Account', 'View own profile and security settings'),
+('account.manage', 'Manage Own Account', 'Update own profile and password'),
+('system.settings.read', 'Read System Settings', 'View application-wide settings'),
+('system.settings.manage', 'Manage System Settings', 'Manage application-wide settings'),
 ('student.self.read', 'Read Own Student Data', 'Student self access'),
 ('guardian.child.read', 'Read Child Data', 'Guardian child access'),
-('ppdb.public.apply', 'Apply PPDB', 'Applicant PPDB access')
+('ppdb.public.apply', 'Apply PPDB', 'Applicant PPDB access'),
+('ppdb.public.status', 'Check PPDB Status', 'Check public/applicant PPDB selection status')
 ON CONFLICT (code) DO UPDATE SET
   name = EXCLUDED.name,
   description = EXCLUDED.description,
@@ -161,27 +201,55 @@ SELECT r.id, p.id FROM auth_schema.roles r CROSS JOIN auth_schema.permissions p 
 
 INSERT INTO auth_schema.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN (
-  'academic.master.read','academic.master.manage','admission.read','admission.manage','transfer.read','transfer.manage','teacher_recruitment.read','teacher_recruitment.manage','report.read'
+  'dashboard.read','announcement.read','announcement.manage',
+  'academic.master.read','academic.master.manage',
+  'teaching_assignment.read','teaching_assignment.manage',
+  'student.read','student.manage','teacher.read','teacher.manage',
+  'class.read','class.manage','class.auto_assign',
+  'attendance.read','attendance.manage','schedule.read','schedule.manage','promotion.read',
+  'admission.read','admission.manage','admission.document.verify','admission.enroll',
+  'transfer.read','transfer.manage',
+  'teacher_recruitment.read','teacher_recruitment.manage','report.read',
+  'notification.read','notification.manage','account.read','account.manage'
 ) WHERE r.code='OPERATOR' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN (
-  'academic.master.read','grading.read','grading.manage','report.read'
+  'dashboard.read','announcement.read',
+  'academic.master.read','teaching_assignment.read','student.read','class.read',
+  'attendance.read','attendance.manage','schedule.read',
+  'grading.read','grading.manage','grading.component.manage',
+  'report.read','notification.read','notification.manage','account.read','account.manage'
 ) WHERE r.code='TEACHER' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_permissions (role_id, permission_id)
 SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN (
-  'academic.master.read','grading.read','grading.manage','report.read','report.manage'
+  'dashboard.read','announcement.read',
+  'academic.master.read','teaching_assignment.read','student.read','class.read','class.manage',
+  'attendance.read','attendance.manage','schedule.read','promotion.read','promotion.manage',
+  'grading.read','grading.manage','report.read','report.manage','report.publish','report.download',
+  'notification.read','notification.manage','account.read','account.manage'
 ) WHERE r.code='HOMEROOM_TEACHER' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_permissions (role_id, permission_id)
-SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN ('student.self.read','report.read') WHERE r.code='STUDENT' ON CONFLICT DO NOTHING;
+SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN (
+  'dashboard.read','announcement.read',
+  'student.self.read','schedule.read','attendance.read','report.read','report.download',
+  'notification.read','notification.manage','account.read','account.manage'
+) WHERE r.code='STUDENT' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_permissions (role_id, permission_id)
-SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN ('guardian.child.read','report.read') WHERE r.code='GUARDIAN' ON CONFLICT DO NOTHING;
+SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN (
+  'dashboard.read','announcement.read',
+  'guardian.child.read','schedule.read','attendance.read','report.read','report.download',
+  'notification.read','notification.manage','account.read','account.manage'
+) WHERE r.code='GUARDIAN' ON CONFLICT DO NOTHING;
 
 INSERT INTO auth_schema.role_permissions (role_id, permission_id)
-SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN ('ppdb.public.apply') WHERE r.code='APPLICANT' ON CONFLICT DO NOTHING;
+SELECT r.id, p.id FROM auth_schema.roles r JOIN auth_schema.permissions p ON p.code IN (
+  'dashboard.read','announcement.read',
+  'ppdb.public.apply','ppdb.public.status','notification.read','notification.manage','account.read','account.manage'
+) WHERE r.code='APPLICANT' ON CONFLICT DO NOTHING;
 
 -- 6. Rebuild role-menu mapping for core roles
 DELETE FROM auth_schema.role_menus
@@ -254,12 +322,12 @@ SELECT r.id, m.id FROM auth_schema.roles r JOIN auth_schema.menus m ON m.code IN
   'ppdb','ppdb_registration','ppdb_status'
 ) WHERE r.code='APPLICANT' ON CONFLICT DO NOTHING;
 
--- 7. Sample users (DEV ONLY). Password for all: Password123!
+-- 7. Sample users (DEV ONLY — do not run in production). Password for all: Password123!
 WITH creds AS (
   SELECT crypt('Password123!', gen_salt('bf', 10)) AS pwd
 )
 INSERT INTO auth_schema.users (username, email, phone, password_hash, full_name, is_active, is_verified, must_change_password)
-SELECT v.username, v.email, v.phone, c.pwd, v.full_name, true, true, false
+SELECT v.username, v.email, v.phone, c.pwd, v.full_name, true, true, true
 FROM creds c
 JOIN (VALUES
   ('admin',    'admin@alurdidik.local',    '0800000001', 'Administrator'),
@@ -273,9 +341,11 @@ JOIN (VALUES
 ON CONFLICT (username) DO UPDATE SET
   email = EXCLUDED.email,
   phone = EXCLUDED.phone,
+  password_hash = EXCLUDED.password_hash,
   full_name = EXCLUDED.full_name,
   is_active = true,
   is_verified = true,
+  must_change_password = true,
   updated_at = NOW();
 
 INSERT INTO auth_schema.user_roles (user_id, role_id)
@@ -289,8 +359,7 @@ JOIN auth_schema.roles r ON (
   (u.username='wali1' AND r.code='TEACHER') OR
   (u.username='student1' AND r.code='STUDENT') OR
   (u.username='guardian1' AND r.code='GUARDIAN') OR
-  (u.username='applicant1' AND r.code='APPLICANT') OR
-  (u.username='guru' AND r.code='TEACHER')
+  (u.username='applicant1' AND r.code='APPLICANT')
 )
 ON CONFLICT DO NOTHING;
 

@@ -127,7 +127,7 @@ pub struct AssignRoleMenusRequest {
     pub menu_codes: Vec<String>,
 }
 
-fn build_menu_tree(flat: Vec<MenuItem>) -> Vec<MenuItem> {
+pub fn build_menu_tree(flat: Vec<MenuItem>) -> Vec<MenuItem> {
     let present_ids: std::collections::HashSet<i16> = flat.iter().map(|m| m.id).collect();
     let mut children_map: HashMap<Option<i16>, Vec<MenuItem>> = HashMap::new();
     for mut item in flat {

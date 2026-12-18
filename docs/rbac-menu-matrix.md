@@ -39,13 +39,13 @@ Legend:
 | Akademik | ↳ `subjects` (Mata Pelajaran) | `/akademik/mapel` | `book-copy` | `academic_years` |
 | Akademik | ↳ `teaching_assignments` (Penugasan Mengajar) | `/akademik/penugasan` | `clipboard-list` | `academic_years` |
 | Akademik | `class_rooms` (Rombongan Belajar) | `/kelas` | `school` | - |
-| Akademik | ↳ `students` (Data Siswa) | `/siswa` | `users` | `class_rooms` |
-| Akademik | ↳ `teachers` (Data Guru) | `/guru` | `graduation-cap` | `class_rooms` |
+| Akademik | ↳ `students` (Data Siswa) | `/kelas/siswa` | `users` | `class_rooms` |
+| Akademik | ↳ `teachers` (Data Guru) | `/kelas/guru` | `graduation-cap` | `class_rooms` |
 | Akademik | ↳ `class_schedule` (Jadwal & Kapasitas Kelas) | `/kelas/kapasitas` | `layout-grid` | `class_rooms` |
 | Akademik | ↳ `class_auto_assign` (Penempatan Kelas Otomatis) | `/kelas/penempatan` | `wand-sparkles` | `class_rooms` |
 | Akademik | `my_class_info` (Kelas & Pengajar) | `/siswa/kelas` | `school` | - |
-| Akademik | ↳ `my_schedule` (Jadwal Pelajaran) | `/siswa/jadwal` | `calendar-clock` | `my_class_info` |
-| Akademik | ↳ `my_attendance` (Riwayat Kehadiran) | `/siswa/kehadiran` | `calendar-check` | `my_class_info` |
+| Akademik | ↳ `my_schedule` (Jadwal Pelajaran) | `/siswa/kelas/jadwal` | `calendar-clock` | `my_class_info` |
+| Akademik | ↳ `my_attendance` (Riwayat Kehadiran) | `/siswa/kelas/kehadiran` | `calendar-check` | `my_class_info` |
 | Akademik | `my_grades` (Progres Nilai) | `/siswa/nilai` | `chart-bar` | - |
 | Akademik | ↳ `my_grades_assignments` (Nilai Tugas & Ujian) | `/siswa/nilai/tugas` | `file-spreadsheet` | `my_grades` |
 | Akademik | ↳ `my_grades_transcript` (Rekap Nilai Semester) | `/siswa/nilai/rekap` | `award` | `my_grades` |
@@ -62,7 +62,7 @@ Legend:
 | PPDB | ↳ `ppdb_registration` (Pendaftaran PPDB) | `/ppdb/daftar` | `user-plus` | `ppdb` |
 | PPDB | ↳ `ppdb_status` (Status Seleksi PPDB) | `/ppdb/status` | `circle-check` | `ppdb` |
 | Pemantauan | `child_progress` (Progres Belajar Anak) | `/wali/progres` | `chart-bar` | - |
-| Pemantauan | ↳ `child_attendance` (Kehadiran Anak) | `/wali/kehadiran` | `calendar-check` | `child_progress` |
+| Pemantauan | ↳ `child_attendance` (Kehadiran Anak) | `/wali/progres/kehadiran` | `calendar-check` | `child_progress` |
 | Pemantauan | `child_reports` (Rapor Anak) | `/wali/rapor` | `file-text` | - |
 | Pemantauan | ↳ `child_reports_summary` (Ringkasan Capaian) | `/wali/rapor/ringkasan` | `chart-line` | `child_reports` |
 | Pemantauan | ↳ `child_reports_download` (Unduh Rapor Anak) | `/wali/rapor/unduh` | `download` | `child_reports` |
@@ -80,7 +80,7 @@ Legend:
 | Penilaian | ↳ `grade_components_weights` (Bobot Penilaian) | `/penilaian/komponen/bobot` | `scale` | `grade_components` |
 | Penilaian | ↳ `grade_components_rubrics` (Rubrik & KKM) | `/penilaian/komponen/rubrik` | `list-checks` | `grade_components` |
 | Penilaian | `student_grades` (Input Nilai Siswa) | `/penilaian/nilai` | `clipboard-check` | - |
-| Penilaian | ↳ `subject_summaries` (Rekap Nilai Mapel) | `/penilaian/rekap` | `chart-column` | `student_grades` |
+| Penilaian | ↳ `subject_summaries` (Rekap Nilai Mapel) | `/penilaian/nilai/rekap` | `chart-column` | `student_grades` |
 | Perwalian | `homeroom_class` (Kelas Perwalian) | `/wali-kelas` | `users` | - |
 | Perwalian | ↳ `student_promotions` (Kenaikan & Kelulusan) | `/wali-kelas/kenaikan` | `award` | `homeroom_class` |
 | Perwalian | `attendance` (Rekap Absensi) | `/wali-kelas/absensi` | `calendar-check` | - |
@@ -180,31 +180,64 @@ Legend:
 |---|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `academic.master.manage` | Y | Y | - | - | - | - | - |
 | `academic.master.read` | Y | Y | Y | Y | - | - | - |
+| `account.manage` | Y | Y | Y | Y | Y | Y | Y |
+| `account.read` | Y | Y | Y | Y | Y | Y | Y |
+| `admission.document.verify` | Y | Y | - | - | - | - | - |
+| `admission.enroll` | Y | Y | - | - | - | - | - |
 | `admission.manage` | Y | Y | - | - | - | - | - |
 | `admission.read` | Y | Y | - | - | - | - | - |
+| `announcement.manage` | Y | Y | - | - | - | - | - |
+| `announcement.read` | Y | Y | Y | Y | Y | Y | Y |
+| `attendance.manage` | Y | Y | Y | Y | - | - | - |
+| `attendance.read` | Y | Y | Y | Y | Y | Y | - |
 | `auth.audit.read` | Y | - | - | - | - | - | - |
 | `auth.menus.manage` | Y | - | - | - | - | - | - |
+| `auth.menus.read` | Y | - | - | - | - | - | - |
 | `auth.permissions.manage` | Y | - | - | - | - | - | - |
 | `auth.permissions.read` | Y | - | - | - | - | - | - |
 | `auth.roles.manage` | Y | - | - | - | - | - | - |
 | `auth.roles.read` | Y | - | - | - | - | - | - |
+| `auth.sessions.read` | Y | - | - | - | - | - | - |
+| `auth.sessions.revoke` | Y | - | - | - | - | - | - |
 | `auth.users.manage` | Y | - | - | - | - | - | - |
 | `auth.users.read` | Y | - | - | - | - | - | - |
+| `class.auto_assign` | Y | Y | - | - | - | - | - |
+| `class.manage` | Y | Y | - | Y | - | - | - |
+| `class.read` | Y | Y | Y | Y | - | - | - |
+| `dashboard.read` | Y | Y | Y | Y | Y | Y | Y |
+| `grading.component.manage` | Y | - | Y | - | - | - | - |
 | `grading.manage` | Y | - | Y | Y | - | - | - |
 | `grading.read` | Y | - | Y | Y | - | - | - |
 | `guardian.child.read` | Y | - | - | - | - | Y | - |
+| `notification.manage` | Y | Y | Y | Y | Y | Y | Y |
+| `notification.read` | Y | Y | Y | Y | Y | Y | Y |
 | `ppdb.public.apply` | Y | - | - | - | - | - | Y |
+| `ppdb.public.status` | Y | - | - | - | - | - | Y |
+| `promotion.manage` | Y | - | - | Y | - | - | - |
+| `promotion.read` | Y | Y | - | Y | - | - | - |
+| `report.download` | Y | - | - | Y | Y | Y | - |
 | `report.manage` | Y | - | - | Y | - | - | - |
+| `report.publish` | Y | - | - | Y | - | - | - |
 | `report.read` | Y | Y | Y | Y | Y | Y | - |
+| `schedule.manage` | Y | Y | - | - | - | - | - |
+| `schedule.read` | Y | Y | Y | Y | Y | Y | - |
+| `student.manage` | Y | Y | - | - | - | - | - |
+| `student.read` | Y | Y | Y | Y | - | - | - |
 | `student.self.read` | Y | - | - | - | Y | - | - |
+| `system.settings.manage` | Y | - | - | - | - | - | - |
+| `system.settings.read` | Y | - | - | - | - | - | - |
+| `teacher.manage` | Y | Y | - | - | - | - | - |
+| `teacher.read` | Y | Y | - | - | - | - | - |
 | `teacher_recruitment.manage` | Y | Y | - | - | - | - | - |
 | `teacher_recruitment.read` | Y | Y | - | - | - | - | - |
+| `teaching_assignment.manage` | Y | Y | - | - | - | - | - |
+| `teaching_assignment.read` | Y | Y | Y | Y | - | - | - |
 | `transfer.manage` | Y | Y | - | - | - | - | - |
 | `transfer.read` | Y | Y | - | - | - | - | - |
 
 ## 5) Sample Users (DEV Seed)
 
-All seeded users below use password: `Password123!` (development only).
+All seeded users below use password: `Password123!` (`must_change_password = true`, development only — do not run in production).
 
 | Username | Full Name | Roles | Intended Use |
 |---|---|---|---|
@@ -215,8 +248,6 @@ All seeded users below use password: `Password123!` (development only).
 | `student1` | Siswa Satu | `STUDENT` | Student self-service menus |
 | `guardian1` | Orang Tua Satu | `GUARDIAN` | Guardian monitoring menus |
 | `applicant1` | Pendaftar PPDB Satu | `APPLICANT` | PPDB registration/status |
-| `guru` | *(existing local user)* | `APPLICANT`, `TEACHER` | Existing local account (role mapping adjusted) |
-| `testagent01` | *(existing local user)* | `APPLICANT` | Existing local account |
 
 ## 6) Notes / Maintenance
 

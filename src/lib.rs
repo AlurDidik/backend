@@ -73,7 +73,7 @@ pub fn merged_openapi() -> utoipa::openapi::OpenApi {
                 .scheme(HttpAuthScheme::Bearer)
                 .bearer_format("JWT")
                 .description(Some(
-                    "Paste JWT access token from /api/v1/auth/login (without 'Bearer ' prefix).",
+                    "Paste JWT access token from /api/v1/auth/login (without 'Bearer ' prefix). Claims include roles and permissions; active session status is enforced.",
                 ))
                 .build(),
         ),

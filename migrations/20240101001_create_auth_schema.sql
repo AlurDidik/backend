@@ -43,18 +43,6 @@ CREATE TRIGGER trg_auth_users_updated_at
     FOR EACH ROW
     EXECUTE FUNCTION auth_schema.set_updated_at();
 
-DROP TRIGGER IF EXISTS trg_auth_roles_updated_at ON auth_schema.roles;
-CREATE TRIGGER trg_auth_roles_updated_at
-    BEFORE UPDATE ON auth_schema.roles
-    FOR EACH ROW
-    EXECUTE FUNCTION auth_schema.set_updated_at();
-
-DROP TRIGGER IF EXISTS trg_auth_permissions_updated_at ON auth_schema.permissions;
-CREATE TRIGGER trg_auth_permissions_updated_at
-    BEFORE UPDATE ON auth_schema.permissions
-    FOR EACH ROW
-    EXECUTE FUNCTION auth_schema.set_updated_at();
-
 -- Table: auth_schema.roles
 CREATE TABLE IF NOT EXISTS auth_schema.roles (
     id SMALLSERIAL PRIMARY KEY,
@@ -67,6 +55,12 @@ CREATE TABLE IF NOT EXISTS auth_schema.roles (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+DROP TRIGGER IF EXISTS trg_auth_roles_updated_at ON auth_schema.roles;
+CREATE TRIGGER trg_auth_roles_updated_at
+    BEFORE UPDATE ON auth_schema.roles
+    FOR EACH ROW
+    EXECUTE FUNCTION auth_schema.set_updated_at();
+
 -- Table: auth_schema.permissions
 CREATE TABLE IF NOT EXISTS auth_schema.permissions (
     id SMALLSERIAL PRIMARY KEY,
@@ -78,6 +72,12 @@ CREATE TABLE IF NOT EXISTS auth_schema.permissions (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+DROP TRIGGER IF EXISTS trg_auth_permissions_updated_at ON auth_schema.permissions;
+CREATE TRIGGER trg_auth_permissions_updated_at
+    BEFORE UPDATE ON auth_schema.permissions
+    FOR EACH ROW
+    EXECUTE FUNCTION auth_schema.set_updated_at();
 
 -- Table: auth_schema.role_permissions
 CREATE TABLE IF NOT EXISTS auth_schema.role_permissions (

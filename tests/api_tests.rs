@@ -16,6 +16,19 @@ fn auth_openapi_spec_contains_expected_paths() {
     assert!(paths.contains_key("/api/v1/auth/register"));
     assert!(paths.contains_key("/api/v1/auth/login"));
     assert!(paths.contains_key("/api/v1/auth/menus"));
+    assert!(paths.contains_key("/api/v1/auth/menus/all"));
+    assert!(paths.contains_key("/api/v1/auth/menus/tree"));
+    assert!(paths.contains_key("/api/v1/auth/roles"));
+    assert!(paths.contains_key("/api/v1/auth/roles/{id}"));
+    assert!(paths.contains_key("/api/v1/auth/roles/{id}/menus"));
+    assert!(paths.contains_key("/api/v1/auth/roles/{id}/permissions"));
+    assert!(paths.contains_key("/api/v1/auth/permissions"));
+    assert!(paths.contains_key("/api/v1/auth/permissions/{id}"));
+    assert!(paths.contains_key("/api/v1/auth/permissions/{id}/roles"));
+    assert!(paths.contains_key("/api/v1/auth/users"));
+    assert!(paths.contains_key("/api/v1/auth/users/{id}"));
+    assert!(paths.contains_key("/api/v1/auth/users/{id}/roles"));
+    assert!(paths.contains_key("/api/v1/auth/users/{id}/reset-password"));
     assert!(paths.contains_key("/api/v1/auth/me"));
 }
 

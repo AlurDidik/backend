@@ -23,17 +23,25 @@ use crate::auth::{
     verify_access_token, verify_account,
 };
 use crate::auth_ops::{
-    AdminUserItem, AssignRolePermissionsRequest, AuditLogItem, MeResponse,
-    PaginatedAuditLogsResponse, PaginatedSessionsResponse, PaginatedUsersResponse, PermissionItem,
-    ResendVerificationRequest, ResendVerificationResponse, RoleItem, UpdateUserStatusRequest,
-    UserSessionItem, assign_role_permissions, get_me, list_audit_logs, list_permissions,
-    list_roles, list_user_sessions, list_users, resend_verification_token, revoke_user_session,
-    soft_delete_user, update_user_status,
+    AdminCreateUserRequest, AdminResetUserPasswordRequest, AdminUpdateUserRequest,
+    AdminUserDetailResponse, AdminUserItem, AssignPermissionRolesRequest,
+    AssignRolePermissionsRequest, AssignUserRolesRequest, AuditLogItem, CreatePermissionRequest,
+    CreateRoleRequest, MeResponse, PaginatedAuditLogsResponse, PaginatedPermissionsResponse,
+    PaginatedRolesResponse, PaginatedSessionsResponse, PaginatedUsersResponse,
+    PermissionDetailResponse, PermissionItem, ResendVerificationRequest,
+    ResendVerificationResponse, RoleDetailResponse, RoleItem, UpdatePermissionRequest,
+    UpdateRoleRequest, UpdateUserStatusRequest, UserSessionItem, admin_create_user,
+    admin_reset_user_password, admin_update_user, assign_permission_roles, assign_role_permissions,
+    assign_user_roles, create_permission, create_role, delete_permission, delete_role,
+    get_admin_user_by_id, get_me, get_permission_by_id, get_role_by_id, get_role_menus,
+    get_role_permissions, list_audit_logs, list_permissions, list_roles, list_user_sessions,
+    list_users, resend_verification_token, revoke_user_session, soft_delete_user,
+    update_permission, update_role, update_user_status,
 };
 use crate::dtos::auth_dto::{
     AssignRoleRequest, AuditLogQuery, ChangePasswordRequest, LogoutRequest, MenuListQuery,
-    PasswordResetConfirmBody, PasswordResetRequestBody, RefreshSessionRequest, SessionListQuery,
-    UserListQuery, UserPermissionsResponse, VerifyAccountRequest,
+    PasswordResetConfirmBody, PasswordResetRequestBody, PermissionListQuery, RefreshSessionRequest,
+    RoleListQuery, SessionListQuery, UserListQuery, UserPermissionsResponse, VerifyAccountRequest,
 };
 use crate::errors::{AppError, AppErrorSchema};
 use crate::routes::{ErrorResponse, MessageResponse};
@@ -68,10 +76,26 @@ use crate::utils::validation::validate_password_strength;
         delete_menu_handler,
         assign_role_menus_handler,
         list_users_handler,
+        get_admin_user_by_id_handler,
+        admin_create_user_handler,
+        admin_update_user_handler,
+        assign_user_roles_handler,
+        admin_reset_user_password_handler,
         update_user_status_handler,
         soft_delete_user_handler,
         list_roles_handler,
+        get_role_by_id_handler,
+        create_role_handler,
+        update_role_handler,
+        delete_role_handler,
+        get_role_menus_handler,
         list_permissions_handler,
+        get_permission_by_id_handler,
+        create_permission_handler,
+        update_permission_handler,
+        delete_permission_handler,
+        assign_permission_roles_handler,
+        get_role_permissions_handler,
         assign_role_permissions_handler,
         list_audit_logs_handler,
     ),
@@ -95,11 +119,25 @@ use crate::utils::validation::validate_password_strength;
         UserSessionItem,
         PaginatedSessionsResponse,
         AdminUserItem,
+        AdminUserDetailResponse,
+        AdminCreateUserRequest,
+        AdminUpdateUserRequest,
+        AssignUserRolesRequest,
+        AdminResetUserPasswordRequest,
         PaginatedUsersResponse,
         PaginationLinks,
         UpdateUserStatusRequest,
         RoleItem,
+        RoleDetailResponse,
+        PaginatedRolesResponse,
+        CreateRoleRequest,
+        UpdateRoleRequest,
         PermissionItem,
+        PermissionDetailResponse,
+        PaginatedPermissionsResponse,
+        CreatePermissionRequest,
+        UpdatePermissionRequest,
+        AssignPermissionRolesRequest,
         AssignRolePermissionsRequest,
         AuditLogItem,
         PaginatedAuditLogsResponse,
@@ -181,15 +219,56 @@ pub fn auth_router(pool: Pool<Postgres>) -> Router {
         )
         .route("/roles/menus", post(assign_role_menus_handler))
         .route("/roles/assign", post(assign_role_handler))
-        .route("/users", get(list_users_handler))
-        .route("/users/{id}", delete(soft_delete_user_handler))
+        .route(
+            "/users",
+            get(list_users_handler).post(admin_create_user_handler),
+        )
+        .route(
+            "/users/{id}",
+            get(get_admin_user_by_id_handler)
+                .patch(admin_update_user_handler)
+                .put(admin_update_user_handler)
+                .delete(soft_delete_user_handler),
+        )
         .route("/users/{id}/status", patch(update_user_status_handler))
+        .route(
+            "/users/{id}/roles",
+            post(assign_user_roles_handler).put(assign_user_roles_handler),
+        )
+        .route(
+            "/users/{id}/reset-password",
+            post(admin_reset_user_password_handler),
+        )
         .route("/users/{id}/permissions", get(get_user_permissions_handler))
-        .route("/roles", get(list_roles_handler))
-        .route("/permissions", get(list_permissions_handler))
+        .route("/roles", get(list_roles_handler).post(create_role_handler))
+        .route(
+            "/roles/{id}",
+            get(get_role_by_id_handler)
+                .patch(update_role_handler)
+                .put(update_role_handler)
+                .delete(delete_role_handler),
+        )
+        .route("/roles/{id}/menus", get(get_role_menus_handler))
+        .route(
+            "/permissions",
+            get(list_permissions_handler).post(create_permission_handler),
+        )
+        .route(
+            "/permissions/{id}",
+            get(get_permission_by_id_handler)
+                .patch(update_permission_handler)
+                .put(update_permission_handler)
+                .delete(delete_permission_handler),
+        )
+        .route(
+            "/permissions/{id}/roles",
+            post(assign_permission_roles_handler).put(assign_permission_roles_handler),
+        )
         .route(
             "/roles/{id}/permissions",
-            post(assign_role_permissions_handler),
+            get(get_role_permissions_handler)
+                .post(assign_role_permissions_handler)
+                .put(assign_role_permissions_handler),
         )
         .route("/audit-logs", get(list_audit_logs_handler))
         .route_layer(middleware::from_fn_with_state(
@@ -375,7 +454,7 @@ async fn verify_handler(
     tag = "Auth - Session",
     request_body = LoginRequest,
     responses(
-        (status = 200, description = "Login successful", body = LoginResponse),
+        (status = 200, description = "Login successful (JWT includes roles & permissions; refresh TTL 7d or 30d when remember_me=true)", body = LoginResponse),
         (status = 401, description = "Invalid credentials", body = ErrorResponse),
         (status = 403, description = "Account disabled, locked, or not verified", body = ErrorResponse),
         (status = 404, description = "User not found", body = ErrorResponse),
@@ -412,7 +491,7 @@ async fn login_handler(
     tag = "Auth - Session",
     request_body = RefreshSessionRequest,
     responses(
-        (status = 200, description = "Session refreshed", body = LoginResponse),
+        (status = 200, description = "Session refreshed & rotated (preserves remember_me TTL, JWT includes roles & permissions)", body = LoginResponse),
         (status = 401, description = "Invalid or expired refresh token", body = ErrorResponse),
         (status = 429, description = "Rate limit exceeded", body = AppErrorSchema),
         (status = 500, description = "Internal server error", body = AppErrorSchema)
@@ -1004,6 +1083,133 @@ async fn list_users_handler(
 }
 
 #[utoipa::path(
+    get,
+    path = "/api/v1/auth/users/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i64, Path, description = "User ID")),
+    responses(
+        (status = 200, description = "User detail with assigned role_codes (Admin only)", body = AdminUserDetailResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "User not found", body = AppErrorSchema)
+    )
+)]
+async fn get_admin_user_by_id_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i64>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.users.read").await?;
+    let res = get_admin_user_by_id(&pool, id).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/users",
+    tag = "Auth - RBAC & Admin",
+    request_body = AdminCreateUserRequest,
+    responses(
+        (status = 201, description = "User created (Admin only)", body = AdminUserDetailResponse),
+        (status = 400, description = "Validation error", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 409, description = "Username, email, or phone already exists", body = AppErrorSchema)
+    )
+)]
+async fn admin_create_user_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Json(payload): Json<AdminCreateUserRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.users.manage").await?;
+    let res = admin_create_user(&pool, &payload, claims.sub).await?;
+    Ok((StatusCode::CREATED, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/auth/users/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i64, Path, description = "User ID")),
+    request_body = AdminUpdateUserRequest,
+    responses(
+        (status = 200, description = "User updated (Admin only)", body = AdminUserDetailResponse),
+        (status = 400, description = "Validation error", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "User not found", body = AppErrorSchema),
+        (status = 409, description = "Email or phone already exists", body = AppErrorSchema)
+    )
+)]
+async fn admin_update_user_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i64>,
+    Json(payload): Json<AdminUpdateUserRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.users.manage").await?;
+    let res = admin_update_user(&pool, id, &payload, claims.sub).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/users/{id}/roles",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i64, Path, description = "User ID")),
+    request_body = AssignUserRolesRequest,
+    responses(
+        (status = 200, description = "User roles updated (Admin only)", body = Vec<String>),
+        (status = 400, description = "Unknown role code", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "User not found", body = AppErrorSchema)
+    )
+)]
+async fn assign_user_roles_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i64>,
+    Json(payload): Json<AssignUserRolesRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.users.manage").await?;
+    let res = assign_user_roles(&pool, id, &payload, claims.sub).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/users/{id}/reset-password",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i64, Path, description = "User ID")),
+    request_body = AdminResetUserPasswordRequest,
+    responses(
+        (status = 200, description = "User password reset by admin and sessions revoked", body = MessageResponse),
+        (status = 400, description = "Validation error", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "User not found", body = AppErrorSchema)
+    )
+)]
+async fn admin_reset_user_password_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i64>,
+    Json(payload): Json<AdminResetUserPasswordRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.users.manage").await?;
+    admin_reset_user_password(&pool, id, &payload, claims.sub).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "User password reset successfully".to_string(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
     patch,
     path = "/api/v1/auth/users/{id}/status",
     tag = "Auth - RBAC & Admin",
@@ -1022,7 +1228,7 @@ async fn update_user_status_handler(
     Path(id): Path<i64>,
     Json(payload): Json<UpdateUserStatusRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin_claims(&claims)?;
+    require_permission(&pool, &claims, "auth.users.manage").await?;
     let res = update_user_status(&pool, id, &payload, claims.sub).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
@@ -1044,7 +1250,7 @@ async fn soft_delete_user_handler(
     Extension(claims): Extension<JwtClaims>,
     Path(id): Path<i64>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin_claims(&claims)?;
+    require_permission(&pool, &claims, "auth.users.manage").await?;
     soft_delete_user(&pool, id, claims.sub).await?;
     Ok((
         StatusCode::OK,
@@ -1059,8 +1265,9 @@ async fn soft_delete_user_handler(
     get,
     path = "/api/v1/auth/roles",
     tag = "Auth - RBAC & Admin",
+    params(RoleListQuery),
     responses(
-        (status = 200, description = "List roles (Admin only)", body = Vec<RoleItem>),
+        (status = 200, description = "Paginated list of roles (Admin only)", body = PaginatedRolesResponse),
         (status = 401, description = "Unauthorized", body = AppErrorSchema),
         (status = 403, description = "Forbidden", body = AppErrorSchema)
     )
@@ -1068,9 +1275,170 @@ async fn soft_delete_user_handler(
 async fn list_roles_handler(
     State(pool): State<Pool<Postgres>>,
     Extension(claims): Extension<JwtClaims>,
+    req_headers: HeaderMap,
+    Query(q): Query<RoleListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin_claims(&claims)?;
-    let res = list_roles(&pool).await?;
+    require_permission(&pool, &claims, "auth.roles.read").await?;
+    let res = list_roles(&pool, q.search.as_deref(), q.page, q.per_page).await?;
+
+    let mut extra_params = Vec::new();
+    if let Some(s) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        extra_params.push(("search", s.to_string()));
+    }
+
+    Ok(paginated_json_response(
+        &req_headers,
+        "/api/v1/auth/roles",
+        &extra_params,
+        &res,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/roles/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Role ID")),
+    responses(
+        (status = 200, description = "Role detail with assigned permission_codes and menu_codes (Admin only)", body = RoleDetailResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Role not found", body = AppErrorSchema)
+    )
+)]
+async fn get_role_by_id_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.roles.read").await?;
+    let res = get_role_by_id(&pool, id).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/roles",
+    tag = "Auth - RBAC & Admin",
+    request_body = CreateRoleRequest,
+    responses(
+        (status = 201, description = "Role created (Admin only)", body = RoleItem),
+        (status = 400, description = "Validation error", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 409, description = "Role code already exists", body = AppErrorSchema)
+    )
+)]
+async fn create_role_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Json(payload): Json<CreateRoleRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.roles.manage").await?;
+    let res = create_role(&pool, &payload).await?;
+    Ok((StatusCode::CREATED, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/auth/roles/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Role ID")),
+    request_body = UpdateRoleRequest,
+    responses(
+        (status = 200, description = "Role updated (Admin only)", body = RoleItem),
+        (status = 400, description = "Validation error", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Role not found", body = AppErrorSchema),
+        (status = 409, description = "Role code already exists", body = AppErrorSchema)
+    )
+)]
+async fn update_role_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+    Json(payload): Json<UpdateRoleRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.roles.manage").await?;
+    let res = update_role(&pool, id, &payload).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/roles/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Role ID")),
+    responses(
+        (status = 200, description = "Role deleted (Admin only)", body = MessageResponse),
+        (status = 400, description = "Built-in role cannot be deleted", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Role not found", body = AppErrorSchema)
+    )
+)]
+async fn delete_role_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.roles.manage").await?;
+    delete_role(&pool, id).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Role deleted successfully".to_string(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/roles/{id}/menus",
+    tag = "Auth - RBAC & Admin",
+    params(
+        ("id" = i16, Path, description = "Role ID"),
+        MenuListQuery
+    ),
+    responses(
+        (status = 200, description = "List menus assigned to role (Admin only). Flat by default, tree when ?tree=true", body = Vec<MenuItem>),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Role not found", body = AppErrorSchema)
+    )
+)]
+async fn get_role_menus_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+    Query(q): Query<MenuListQuery>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.roles.read").await?;
+    let res = get_role_menus(&pool, id, q.tree.unwrap_or(false)).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/roles/{id}/permissions",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Role ID")),
+    responses(
+        (status = 200, description = "List permission codes assigned to role (Admin only)", body = Vec<String>),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Role not found", body = AppErrorSchema)
+    )
+)]
+async fn get_role_permissions_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.roles.read").await?;
+    let res = get_role_permissions(&pool, id).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
 }
 
@@ -1078,8 +1446,9 @@ async fn list_roles_handler(
     get,
     path = "/api/v1/auth/permissions",
     tag = "Auth - RBAC & Admin",
+    params(PermissionListQuery),
     responses(
-        (status = 200, description = "List permissions (Admin only)", body = Vec<PermissionItem>),
+        (status = 200, description = "Paginated list of permissions (Admin only)", body = PaginatedPermissionsResponse),
         (status = 401, description = "Unauthorized", body = AppErrorSchema),
         (status = 403, description = "Forbidden", body = AppErrorSchema)
     )
@@ -1087,10 +1456,153 @@ async fn list_roles_handler(
 async fn list_permissions_handler(
     State(pool): State<Pool<Postgres>>,
     Extension(claims): Extension<JwtClaims>,
+    req_headers: HeaderMap,
+    Query(q): Query<PermissionListQuery>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin_claims(&claims)?;
-    let res = list_permissions(&pool).await?;
+    require_permission(&pool, &claims, "auth.permissions.read").await?;
+    let res = list_permissions(&pool, q.search.as_deref(), q.page, q.per_page).await?;
+
+    let mut extra_params = Vec::new();
+    if let Some(s) = q.search.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        extra_params.push(("search", s.to_string()));
+    }
+
+    Ok(paginated_json_response(
+        &req_headers,
+        "/api/v1/auth/permissions",
+        &extra_params,
+        &res,
+    ))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/permissions/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Permission ID")),
+    responses(
+        (status = 200, description = "Permission detail with assigned role_codes (Admin only)", body = PermissionDetailResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Permission not found", body = AppErrorSchema)
+    )
+)]
+async fn get_permission_by_id_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.permissions.read").await?;
+    let res = get_permission_by_id(&pool, id).await?;
     Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/permissions",
+    tag = "Auth - RBAC & Admin",
+    request_body = CreatePermissionRequest,
+    responses(
+        (status = 201, description = "Permission created (Admin only)", body = PermissionItem),
+        (status = 400, description = "Validation error", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 409, description = "Permission code already exists", body = AppErrorSchema)
+    )
+)]
+async fn create_permission_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Json(payload): Json<CreatePermissionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.permissions.manage").await?;
+    let res = create_permission(&pool, &payload).await?;
+    Ok((StatusCode::CREATED, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    patch,
+    path = "/api/v1/auth/permissions/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Permission ID")),
+    request_body = UpdatePermissionRequest,
+    responses(
+        (status = 200, description = "Permission updated (Admin only)", body = PermissionItem),
+        (status = 400, description = "Validation error", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Permission not found", body = AppErrorSchema),
+        (status = 409, description = "Permission code already exists", body = AppErrorSchema)
+    )
+)]
+async fn update_permission_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+    Json(payload): Json<UpdatePermissionRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.permissions.manage").await?;
+    let res = update_permission(&pool, id, &payload).await?;
+    Ok((StatusCode::OK, Json(res)).into_response())
+}
+
+#[utoipa::path(
+    delete,
+    path = "/api/v1/auth/permissions/{id}",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Permission ID")),
+    responses(
+        (status = 200, description = "Permission deleted (Admin only)", body = MessageResponse),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Permission not found", body = AppErrorSchema)
+    )
+)]
+async fn delete_permission_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.permissions.manage").await?;
+    delete_permission(&pool, id).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Permission deleted successfully".to_string(),
+        }),
+    )
+        .into_response())
+}
+
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/permissions/{id}/roles",
+    tag = "Auth - RBAC & Admin",
+    params(("id" = i16, Path, description = "Permission ID")),
+    request_body = AssignPermissionRolesRequest,
+    responses(
+        (status = 200, description = "Permission roles updated (Admin only)", body = MessageResponse),
+        (status = 400, description = "Unknown role code", body = AppErrorSchema),
+        (status = 401, description = "Unauthorized", body = AppErrorSchema),
+        (status = 403, description = "Forbidden", body = AppErrorSchema),
+        (status = 404, description = "Permission not found", body = AppErrorSchema)
+    )
+)]
+async fn assign_permission_roles_handler(
+    State(pool): State<Pool<Postgres>>,
+    Extension(claims): Extension<JwtClaims>,
+    Path(id): Path<i16>,
+    Json(payload): Json<AssignPermissionRolesRequest>,
+) -> Result<impl IntoResponse, AppError> {
+    require_permission(&pool, &claims, "auth.permissions.manage").await?;
+    assign_permission_roles(&pool, id, &payload).await?;
+    Ok((
+        StatusCode::OK,
+        Json(MessageResponse {
+            message: "Permission roles updated".to_string(),
+        }),
+    )
+        .into_response())
 }
 
 #[utoipa::path(
@@ -1112,7 +1624,7 @@ async fn assign_role_permissions_handler(
     Path(id): Path<i16>,
     Json(payload): Json<AssignRolePermissionsRequest>,
 ) -> Result<impl IntoResponse, AppError> {
-    require_admin_claims(&claims)?;
+    require_permission(&pool, &claims, "auth.permissions.manage").await?;
     assign_role_permissions(&pool, id, &payload).await?;
     Ok((
         StatusCode::OK,

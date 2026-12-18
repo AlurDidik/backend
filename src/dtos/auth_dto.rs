@@ -100,6 +100,24 @@ pub struct AuditLogQuery {
 }
 
 #[derive(Debug, Deserialize, IntoParams)]
+pub struct RoleListQuery {
+    pub search: Option<String>,
+    #[param(minimum = 1)]
+    pub page: Option<u32>,
+    #[param(minimum = 1, maximum = 100)]
+    pub per_page: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
+pub struct PermissionListQuery {
+    pub search: Option<String>,
+    #[param(minimum = 1)]
+    pub page: Option<u32>,
+    #[param(minimum = 1, maximum = 100)]
+    pub per_page: Option<u32>,
+}
+
+#[derive(Debug, Deserialize, IntoParams)]
 pub struct MenuListQuery {
     /// Return nested tree (children[]) when true. Default: false (flat list).
     pub tree: Option<bool>,
